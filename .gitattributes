@@ -1,0 +1,7 @@
+* text=auto
+*.sh text eol=lf
+*.yml text eol=lf
+# patches keep their exact bytes (the patched sources mix CRLF and LF)
+*.patch -text
+*.png binary
+*.jpg binary

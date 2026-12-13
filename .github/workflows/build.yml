@@ -1,0 +1,62 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  vpk:
+    runs-on: ubuntu-latest
+    container: vitasdk/vitasdk:latest
+    env:
+      FPC_VITA: /opt/fpc-vita
+    steps:
+      - name: Host tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            fpc make git curl patch ca-certificates xz-utils
+          git config --system --add safe.directory '*'
+
+      - uses: actions/checkout@v4
+
+      - name: Cache Vita FPC
+        id: fpc
+        uses: actions/cache@v4
+        with:
+          path: /opt/fpc-vita
+          key: fpc-vita-${{ hashFiles('scripts/build-fpc.sh', 'port/fpc/*.patch') }}
+
+      - name: Build Vita FPC (drl-vita recipe)
+        if: steps.fpc.outputs.cache-hit != 'true'
+        run: bash scripts/build-fpc.sh
+
+      - name: VitaSDK packages
+        run: |
+          for lib in vitaGL vitashark mathneon openal vorbisfile vorbis ogg z; do
+            [ -f "$VITASDK/arm-vita-eabi/lib/lib$lib.a" ] || echo "missing lib$lib.a"
+          done
+          [ -f "$VITASDK/arm-vita-eabi/lib/libvitaGL.a" ] || vdpm vitaGL vitaShaRK mathneon openal-soft libvorbis libogg zlib
+
+      - name: Engine sources
+        run: bash scripts/fetch-deps.sh
+
+      - name: Build VPK
+        run: bash port/kam/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kamremake-vita
+          path: port/kam/out/kamvita.vpk
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: port/kam/out/kamvita.vpk

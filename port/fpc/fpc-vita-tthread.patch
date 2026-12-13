@@ -1,0 +1,149 @@
+diff --git a/rtl/embedded/tthread.inc b/rtl/embedded/tthread.inc
+index 6c18542b..39745589 100644
+--- a/rtl/embedded/tthread.inc
++++ b/rtl/embedded/tthread.inc
+@@ -1,112 +1,13 @@
+ {
+     This file is part of the Free Component Library (FCL)
+-    Copyright (c) 1999-2002 by the Free Pascal development team
++
++    fpc-vita: the embedded target uses the generic *nix TThread. It only
++    talks to the thread manager (BeginThread, RTLEvent, WaitForThreadTerminate),
++    which a board/OS support unit installs. With no thread manager installed,
++    creating a TThread raises EThread as before ("Failed to create new thread").
+ 
+     See the file COPYING.FPC, included in this distribution,
+     for details about the copyright.
+-
+-    This program is distributed in the hope that it will be useful,
+-    but WITHOUT ANY WARRANTY; without even the implied warranty of
+-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+-
+  **********************************************************************}
+ 
+-{****************************************************************************}
+-{*                             TThread                                      *}
+-{****************************************************************************}
+-
+-{$WARNING This file is only a stub, and will not work!}
+-
+-const
+- ThreadCount: longint = 0;
+-
+-(* Implementation of exported functions *)
+-
+-procedure AddThread (T: TThread);
+-begin
+- Inc (ThreadCount);
+-end;
+-
+-
+-procedure RemoveThread (T: TThread);
+-begin
+- Dec (ThreadCount);
+-end;
+-
+-
+-procedure TThread.CallOnTerminate;
+-begin
+- FOnTerminate (Self);
+-end;
+-
+-
+-function TThread.GetPriority: TThreadPriority;
+-begin
+-  result := tpNormal;
+-end;
+-
+-
+-procedure TThread.SetPriority(Value: TThreadPriority);
+-begin
+-
+-end;
+-
+-
+-procedure TThread.SetSuspended(Value: Boolean);
+-begin
+- if Value <> FSuspended then
+- begin
+-  if Value then Suspend else Resume;
+- end;
+-end;
+-
+-
+-procedure TThread.DoTerminate;
+-begin
+- if Assigned (FOnTerminate) then Synchronize (@CallOnTerminate);
+-end;
+-
+-
+-procedure TThread.SysCreate(CreateSuspended: Boolean;
+-                            const StackSize: SizeUInt);
+-var
+-  Flags: cardinal;
+-begin
+-  AddThread (Self);
+-end;
+-
+-
+-procedure TThread.SysDestroy;
+-begin
+- if not FFinished and not Suspended then
+- begin
+-  Terminate;
+-  WaitFor;
+- end;
+-end;
+-
+-procedure TThread.Resume;
+-begin
+-
+-end;
+-
+-
+-procedure TThread.Suspend;
+-begin
+-
+-end;
+-
+-
+-procedure TThread.Terminate;
+-begin
+- FTerminated := true;
+- TerminatedSet;
+-end;
+-
+-
+-function TThread.WaitFor: Integer;
+-begin
+-  result := -1;
+-end;
+-
+-
++{$i ../unix/tthread.inc}
+diff --git a/rtl/objpas/classes/classes.inc b/rtl/objpas/classes/classes.inc
+index d0440180..c1968f17 100644
+--- a/rtl/objpas/classes/classes.inc
++++ b/rtl/objpas/classes/classes.inc
+@@ -290,7 +290,7 @@ procedure TThread.AfterConstruction;
+ // enable for all platforms once http://bugs.freepascal.org/view.php?id=16884
+ // is fixed for all platforms (in case the fix for non-unix platforms also
+ // requires this field at least)
+-{$if defined(unix) or defined(windows) or defined(os2) or defined(hasamiga)}
++{$if defined(unix) or defined(windows) or defined(os2) or defined(hasamiga) or defined(embedded)}
+   if not FExternalThread and not FInitialSuspended then
+     Resume;
+ {$endif}
+diff --git a/rtl/objpas/classes/classesh.inc b/rtl/objpas/classes/classesh.inc
+index deda329c..76b69d81 100644
+--- a/rtl/objpas/classes/classesh.inc
++++ b/rtl/objpas/classes/classesh.inc
+@@ -1791,7 +1791,7 @@     TSystemTimes = record
+   private
+     FInitialSuspended: boolean;
+ {$endif}
+-{$ifdef Unix}
++{$if defined(Unix) or defined(embedded)}
+   private
+     // see tthread.inc, ThreadFunc and TThread.Resume
+     FSuspendEvent: PRTLEvent;

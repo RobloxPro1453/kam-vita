@@ -1,0 +1,210 @@
+diff --git a/src/ext/OggVorbis/Codec.pas b/src/ext/OggVorbis/Codec.pas
+index b402606..c3840ca 100644
+--- a/src/ext/OggVorbis/Codec.pas
++++ b/src/ext/OggVorbis/Codec.pas
+@@ -48,6 +48,7 @@ const
+ {$IFDEF UNIX}
+   VorbisLib = 'libvorbis.so';
+ {$ENDIF UNIX}
++{$IFDEF VITA}{$MACRO ON}{$DEFINE VorbisLib:=}{$ENDIF} // static link
+ 
+ {$IFDEF FPC}
+   {$IFDEF WIN32}
+diff --git a/src/ext/OggVorbis/Ogg.pas b/src/ext/OggVorbis/Ogg.pas
+index f52baa3..83750fd 100644
+--- a/src/ext/OggVorbis/Ogg.pas
++++ b/src/ext/OggVorbis/Ogg.pas
+@@ -48,6 +48,7 @@ const
+ {$IFDEF UNIX}
+   OggLib = 'libogg.so';
+ {$ENDIF UNIX}
++{$IFDEF VITA}{$MACRO ON}{$DEFINE OggLib:=}{$ENDIF} // static link
+ 
+ {$IFDEF FPC}
+   {$IFDEF WIN32}
+diff --git a/src/ext/OggVorbis/VorbisFile.pas b/src/ext/OggVorbis/VorbisFile.pas
+index ba6fbff..5b6cd7c 100644
+--- a/src/ext/OggVorbis/VorbisFile.pas
++++ b/src/ext/OggVorbis/VorbisFile.pas
+@@ -50,6 +50,7 @@ const
+ {$IFDEF UNIX}
+   VorbisfileLib = 'libvorbisfile.so';
+ {$ENDIF UNIX}
++{$IFDEF VITA}{$MACRO ON}{$DEFINE VorbisfileLib:=}{$ENDIF} // static link
+ 
+ {$IFDEF FPC}
+   {$IFDEF WIN32}
+diff --git a/src/ext/bass.pas b/src/ext/bass.pas
+index 3af1617..6a11176 100644
+--- a/src/ext/bass.pas
++++ b/src/ext/bass.pas
+@@ -704,6 +704,7 @@ type
+ // Functions
+ const
+   bassdll = {$IFDEF ANDROID}'bass'{$ELSE}'bass.dll'{$ENDIF};
++{$IFDEF VITA}{$MACRO ON}{$DEFINE bassdll:=}{$ENDIF} // static link (bass_vita.c)
+ 
+ 
+ function BASS_SetConfig(option, value: DWORD): BOOL; stdcall; external bassdll;
+diff --git a/src/ext/dglOpenGL.pas b/src/ext/dglOpenGL.pas
+index 69ac8ac..b62360b 100644
+--- a/src/ext/dglOpenGL.pas
++++ b/src/ext/dglOpenGL.pas
+@@ -13166,10 +13166,10 @@ const
+   // Seems to work on Debian / Fedora
+   LibraryLib = {$IFDEF DGL_ANDROID} 'libdl.so'{$ELSE}{$IFDEF Linux} 'libdl.so.2'{$ELSE} 'c'{$ENDIF}{$ENDIF};
+ 
+-function dlopen(Name: PAnsiChar; Flags: LongInt): Pointer; cdecl; external LibraryLib name 'dlopen';
+-function dlclose(Lib: Pointer): LongInt; cdecl; external LibraryLib name 'dlclose';
++function dlopen(Name: PAnsiChar; Flags: LongInt): Pointer; cdecl; external {$IFNDEF VITA}LibraryLib{$ENDIF} name 'dlopen';
++function dlclose(Lib: Pointer): LongInt; cdecl; external {$IFNDEF VITA}LibraryLib{$ENDIF} name 'dlclose';
+ 
+-function dlsym(Lib: Pointer; Name: PAnsiChar): Pointer; cdecl; external LibraryLib name 'dlsym';
++function dlsym(Lib: Pointer; Name: PAnsiChar): Pointer; cdecl; external {$IFNDEF VITA}LibraryLib{$ENDIF} name 'dlsym';
+ {$ENDIF}
+ 
+ 
+diff --git a/src/ext/openal.pas b/src/ext/openal.pas
+index 7e7c5c7..54f197e 100644
+--- a/src/ext/openal.pas
++++ b/src/ext/openal.pas
+@@ -1945,9 +1945,9 @@ const
+   RTLD_BINDING_MASK = $003;
+   LibraryLib        = {$IF DEFINED(Linux) OR DEFINED(ANDROID)}'dl'{$ELSE}'c'{$IFEND};
+ 
+-function LoadLibraryEx(Name : PChar; Flags : LongInt) : Pointer; cdecl; external LibraryLib name 'dlopen';
+-function GetProcAddressEx(Lib : Pointer; Name : PChar) : Pointer; cdecl; external LibraryLib name 'dlsym';
+-function FreeLibraryEx(Lib : Pointer) : LongInt; cdecl; external LibraryLib name 'dlclose';
++function LoadLibraryEx(Name : PChar; Flags : LongInt) : Pointer; cdecl; external {$IFNDEF VITA}LibraryLib{$ENDIF} name 'dlopen';
++function GetProcAddressEx(Lib : Pointer; Name : PChar) : Pointer; cdecl; external {$IFNDEF VITA}LibraryLib{$ENDIF} name 'dlsym';
++function FreeLibraryEx(Lib : Pointer) : LongInt; cdecl; external {$IFNDEF VITA}LibraryLib{$ENDIF} name 'dlclose';
+ 
+ function LoadLibrary(Name : PChar) : TALLibHandle;
+ begin
+diff --git a/src/hands/KM_HandLogistics.pas b/src/hands/KM_HandLogistics.pas
+index 3742777..df7f843 100644
+--- a/src/hands/KM_HandLogistics.pas
++++ b/src/hands/KM_HandLogistics.pas
+@@ -118,13 +118,13 @@ type
+ 
+   //Custom key comparator. Probably TDictionary can handle it himself, but lets try our custom comparator
+   TKMDeliveryRouteBidKeyEqualityComparer = class(TEqualityComparer<TKMDeliveryRouteBidKey>)
+-    function Equals({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TKMDeliveryRouteBidKey): Boolean; override;
+-    function GetHashCode({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Value: TKMDeliveryRouteBidKey): {$IFDEF FPC}UInt32{$ELSE}Integer{$ENDIF}; override;
++    function Equals({$IF DEFINED(FPC) and not DEFINED(VITA)}constref{$ELSE}const{$IFEND} Left, Right: TKMDeliveryRouteBidKey): Boolean; override;
++    function GetHashCode({$IF DEFINED(FPC) and not DEFINED(VITA)}constref{$ELSE}const{$IFEND} Value: TKMDeliveryRouteBidKey): {$IFDEF FPC}UInt32{$ELSE}Integer{$ENDIF}; override;
+   end;
+ 
+   //Comparer just to make some order by keys
+   TKMDeliveryRouteBidKeyComparer = class(TComparer<TKMDeliveryRouteBidKey>)
+-    function Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TKMDeliveryRouteBidKey): Integer; override;
++    function Compare({$IF DEFINED(FPC) and not DEFINED(VITA)}constref{$ELSE}const{$IFEND} Left, Right: TKMDeliveryRouteBidKey): Integer; override;
+   end;
+ 
+   TKMDeliveryRouteBid = record
+@@ -2602,7 +2602,7 @@ end;
+ 
+ {$IFDEF USE_HASH}
+ { TKMDeliveryRouteBidKeyEqualityComparer }
+-function TKMDeliveryRouteBidKeyEqualityComparer.Equals({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TKMDeliveryRouteBidKey): Boolean;
++function TKMDeliveryRouteBidKeyEqualityComparer.Equals({$IF DEFINED(FPC) and not DEFINED(VITA)}constref{$ELSE}const{$IFEND} Left, Right: TKMDeliveryRouteBidKey): Boolean;
+ begin
+   // path keys are equal if they have same ends
+   Result := ((Left.FromP = Right.FromP) and (Left.ToP = Right.ToP))
+@@ -2631,14 +2631,14 @@ end;
+ // Hash function should be match to equals function, so
+ // if A equals B, then Hash(A) = Hash(B)
+ // For our task we need that From / To end could be swapped, since we don't care where is the starting point of the path
+-function TKMDeliveryRouteBidKeyEqualityComparer.GetHashCode({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Value: TKMDeliveryRouteBidKey): {$IFDEF FPC}UInt32{$ELSE}Integer{$ENDIF};
++function TKMDeliveryRouteBidKeyEqualityComparer.GetHashCode({$IF DEFINED(FPC) and not DEFINED(VITA)}constref{$ELSE}const{$IFEND} Value: TKMDeliveryRouteBidKey): {$IFDEF FPC}UInt32{$ELSE}Integer{$ENDIF};
+ begin
+   Result := {$IFDEF FPC}UInt32{$ENDIF}(Value.GetHashCode);
+ end;
+ 
+ 
+ //Compare keys to make some order to make save consistent. We don't care about the order, it just should be consistent
+-function TKMDeliveryRouteBidKeyComparer.Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TKMDeliveryRouteBidKey): Integer;
++function TKMDeliveryRouteBidKeyComparer.Compare({$IF DEFINED(FPC) and not DEFINED(VITA)}constref{$ELSE}const{$IFEND} Left, Right: TKMDeliveryRouteBidKey): Integer;
+ begin
+   if Left.Pass = Right.Pass then
+   begin
+diff --git a/src/mission/KM_Campaigns.pas b/src/mission/KM_Campaigns.pas
+index 519e240..6598265 100644
+--- a/src/mission/KM_Campaigns.pas
++++ b/src/mission/KM_Campaigns.pas
+@@ -337,7 +337,7 @@ begin
+ end;
+ 
+ 
+-function CompareCampaigns({$IFDEF FPC}constref{$ELSE}const{$ENDIF} aLeft, aRight: TKMCampaign): Integer;
++function CompareCampaigns({$IF DEFINED(FPC) and not DEFINED(VITA)}constref{$ELSE}const{$IFEND} aLeft, aRight: TKMCampaign): Integer;
+ 
+ var
+   sLeft, sRight: string;
+diff --git a/src/settings/KM_GameSettings.pas b/src/settings/KM_GameSettings.pas
+index 5ca31a8..09579b3 100644
+--- a/src/settings/KM_GameSettings.pas
++++ b/src/settings/KM_GameSettings.pas
+@@ -404,6 +404,10 @@ begin
+   nGFX := nGameSettings.AddOrFindChild('GFX');
+     GFX.Brightness     := nGFX.Attributes['Brightness'].AsInteger(1);
+     GFX.AlphaShadows   := nGFX.Attributes['AlphaShadows'].AsBoolean(True);
++    {$IFDEF VITA}
++    // PS Vita: 16-bit (RGB5A1) sprite textures, 32-bit ones don't fit in memory
++    GFX.AlphaShadows := False;
++    {$ENDIF}
+     GFX.LoadFullFonts  := nGFX.Attributes['LoadFullFonts'].AsBoolean(False);
+ 
+   // SFX
+@@ -450,6 +454,10 @@ begin
+       fSaveCheckpoints      := nGameSavePoints.Attributes['Enabled'].AsBoolean(True);
+       SaveCheckpointsFreq   := nGameSavePoints.Attributes['Frequency'].AsInteger(GAME_SAVE_CHECKPOINT_FREQ_DEF); // With setter
+       SaveCheckpointsLimit  := nGameSavePoints.Attributes['Limit'].AsInteger(GAME_SAVE_CHECKPOINT_CNT_LIMIT_DEF); // With setter
++      {$IFDEF VITA}
++      // PS Vita: in-memory savepoints (replay rewind) cost tens of MB each
++      fSaveCheckpoints := False;
++      {$ENDIF}
+ 
+     // PlayersColor
+     nGamePlayersColor := nGameCommon.AddOrFindChild('PlayersColor');
+diff --git a/src/utils/KM_CommonUtils.pas b/src/utils/KM_CommonUtils.pas
+index 2357eff..7740569 100644
+--- a/src/utils/KM_CommonUtils.pas
++++ b/src/utils/KM_CommonUtils.pas
+@@ -477,14 +477,20 @@ end;
+ {$IFDEF ANDROID}
+ type
+   TKMTimeSpec = record
++    {$IFDEF VITA}
++    // VitaSDK newlib uses a 32-bit time_t and long
++    tv_sec: LongInt;
++    tv_nsec: LongInt;
++    {$ELSE}
+     tv_sec: Int64;
+     tv_nsec: Int64;
++    {$ENDIF}
+   end;
+ 
+ const
+   CLOCK_MONOTONIC = 1;
+ 
+-function clock_gettime(aClockId: Integer; aTimeSpec: Pointer): Integer; cdecl; external 'c' name 'clock_gettime';
++function clock_gettime(aClockId: Integer; aTimeSpec: Pointer): Integer; cdecl; external {$IFNDEF VITA}'c'{$ENDIF} name 'clock_gettime';
+ 
+ 
+ // Monotonic time in microseconds (not affected by wall-clock changes)
+diff --git a/src/utils/io/KM_FileIO.pas b/src/utils/io/KM_FileIO.pas
+index 93eddc7..0368897 100644
+--- a/src/utils/io/KM_FileIO.pas
++++ b/src/utils/io/KM_FileIO.pas
+@@ -542,6 +542,10 @@ function CreateAndGetDocumentsSavePath: string;
+ begin
+   // Returns C:\Users\Username\My Documents\My Games\GAME_TITLE\
+   // According to GDSE this is the most commonly used savegame location (https://gamedev.stackexchange.com/a/108243)
++  {$IFDEF VITA}
++  // PS Vita: no user folders, settings live next to the game data (ux0:data/kamremake/)
++  Exit(ExeDir);
++  {$ENDIF}
+   if FEAT_SETTINGS_IN_MYDOC then
+   begin
+   {$IFDEF WDC}

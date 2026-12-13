@@ -1,0 +1,120 @@
+# Roadmap
+
+Strategy: don't reinvent anything. Two existing projects already solve the two hard halves:
+
+| Problem | Solved by | What we take |
+| --- | --- | --- |
+| Free Pascal on the Vita | [drl-vita](https://github.com/xob0t/drl-vita) (GPL-2.0) | `fpc-vita.patch` for FPC 3.2.4 (Thumb interworking, 8-byte stack alignment, RTL OS hooks), the runtime shim design (`vitart` heap/threads/strings, `vitaos` + `vitafs.c` files/time) |
+| KaM Remake without Windows | [kam-remake-android](https://github.com/Vadim170/kam-remake-android) (AGPL-3.0, KaM r16397) | engine source with `{$IFDEF ANDROID}` changes, LCL shims, BASS replacement (`bass_android.c`), OpenAL sound, touch gestures |
+
+Our work is the bridge between them: a Vita host layer instead of the Android Java/C host.
+
+> License note: drl-vita's shims are GPL-2.0 (version not stated as "or later"). Before copying
+> them into this AGPL-3.0 repo, either confirm "or later" with the author or write our own
+> equivalents using them only as a reference. The FPC patch is applied to FPC itself and kept
+> as a separate patch file, which is fine.
+
+## Phase 0: Toolchain ✅
+
+- [x] VitaSDK native Windows (`C:\vitasdk`), packages: sdl2_vitagl, vitaGL, vitaShaRK, openal-soft, libogg, libvorbis, zlib, libvita2d, freetype, libpng, libjpeg
+- [x] FPC 3.2.4 + drl-vita patch → `C:\fpc-vita\install324` (`ppcrossarm`, `units/arm-embedded`)
+- [x] Vita3K + firmware 3.74 (`C:\Vita3K`)
+- [x] drl-vita FPC runtime self-test: **37/37 pass** in Vita3K (`port/selftest`)
+
+## Phase 1: Engine compiles for the Vita (headless) ✅
+
+Goal: every KaM unit compiles with `ppcrossarm`, and the linked ELF boots to the first log line.
+
+1. ✅ Source base = kam-remake-android tree (r16397), plus the `pascalscript` submodule
+   (`git submodule update --init --depth 1 src/ext/pascalscript_submodule`). PascalScript already
+   has an ARM EABIHF call implementation (`Source/arm.inc`), which matches the Vita ABI.
+2. ✅ Our own runtime `port/rt/` (`vitart.pas`, `vitaos.pas`, `vitahost.c`): heap, threads, files, time.
+   Self-test `port/rttest`: **25/25 pass** in Vita3K (`run.ps1`).
+3. ✅ Real threads via pthread. The embedded RTL's TThread was a stub; fixed in FPC itself by
+   `port/fpc/fpc-vita-tthread.patch` (generic *nix TThread + AfterConstruction resume).
+   Each thread opens its own Input/Output (they are threadvars).
+4. ✅ Build script `port/kam/build.ps1` (`-Compile` = Pascal only; `compile.ps1` prints errors, `run.ps1` runs in Vita3K):
+   - FPC package units precompiled first without UNIX, then LazUtils (Lazarus 3.0, sparse clone in `ref/lazarus`)
+     and the engine with `-dUNIX -dANDROID -dVITA`, so the engine follows the Android code paths.
+   - `port/kam/shims/`: Android LCL shims + Vita `BaseUnix`/`Unix`/`UnixUtil`/`cthreads`/`cwstring`/`KMAndroidLog`.
+   - `port/kam/net/`: no-op LNet backends (no networking yet; multiplayer UI is hidden).
+5. ✅ Engine source changes kept as patches (apply to `ref/` after cloning):
+   - `port/kam/patches/kam-vita.patch` (kam-remake-android): static `external` for ogg/vorbis/bass,
+     own `dlopen`/`dlsym` for GL/OpenAL, newlib `timespec` layout, FPC 3.2.4 `const` comparers,
+     settings/saves in the data dir, AlphaShadows and savepoints off.
+   - `port/kam/patches/lazutils-vita.patch` (ref/lazarus): `dev:` paths count as absolute.
+   - PascalScript: android `pascalscript-aarch64.patch` first, then `port/kam/patches/pascalscript-vita.patch`
+     (native `arm.inc` caller instead of Rtti.Invoke).
+6. ✅ Boot test in Vita3K: all 461 units initialize, log `[kam] headless boot OK` (r16398).
+
+## Phase 2: Graphics
+
+1. ✅ Vita host without SDL: `KM_VitaMain.pas` drives the Android C API (`kam_init` / `kam_frame` /
+   `kam_touch`); `vitamain.c` starts vitaGL directly. The engine renders a 1270×720 virtual screen;
+   wrapped `glViewport`/`glScissor` scale it onto 960×544. GL/OpenAL entry points come through our
+   `dlsym` (`vr_gl_lookup`); missing ones get a no-op stub.
+2. ✅ Fixed-function OpenGL 1.x works on vitaGL (8 MB legacy pool for immediate mode), no gl4es.
+3. ✅ Main menu renders in Vita3K (stable, ~48 fps). Memory: `ATTRIBUTE2=12` (extended memory),
+   280 MB newlib heap, `AlphaShadows` forced off (16-bit sprite textures). Check with `snap.ps1`.
+4. `libshacccg.suprx` on the real console (user extracts it with ShaRKBR33D); Vita3K needs it in `ur0:data/` too.
+5. ✅ In-game textures complete (Town Tutorial in Vita3K: terrain, water, houses, units, trees, sidebar,
+   build menu icons). Checkered shadows are the non-alpha shadow mode (original KaM look).
+   Fixes needed to get there:
+   - Texture memory: vitaGL stores `GL_RGB5_A1` / `GL_ALPHA` uploads as 32-bit when the data is RGBA bytes;
+     `w_glTexImage2D` (vitamain.c) converts to 5551 / A8 first (saves ~70 MB).
+   - LazUtils `ExpandFileNameUTF8` looped forever on `ux0:` paths (not "absolute"), eating all memory while
+     saving: `port/kam/patches/lazutils-vita.patch` treats `dev:` prefixes as absolute.
+   - VitaSDK newlib has a 32-bit `time_t`: `TKMTimeSpec` and the BaseUnix shim records fixed
+     (game ran at the wrong speed, log times were garbage).
+   - Flat UI shapes (slider tracks, check boxes, bevels, minimap frame) were invisible: the UI draws them
+     with texture 0 bound and `GL_TEXTURE_2D` enabled, vitaGL samples an empty texture. Wrapped
+     `glEnable/glDisable/glBindTexture/glActiveTexture/glIsEnabled` keep texturing on only while a real
+     texture is bound (vitamain.c).
+   - In-memory savepoints (replay rewind) disabled under `VITA` (memory; also crashed in `TKMSavePointCollection.Save`).
+   - Memory in game (tutorial): ~71 MB Pascal, ~119 MB newlib total, vitaGL pools full (vram 96, ram 60, phycont 26).
+6. ✅ Sharper picture: menus (1270×720 scaled down) switch textures to `GL_LINEAR` while scaled
+   (`filter_sync` in vitamain.c); in game the engine is resized to 1016×576 (`UpdateScreenMode`, via
+   `kam_in_game` / `kam_resize` like the Android host): the gameplay sidebar needs 576 px
+   (`SIDEBAR_REQUIRED_HEIGHT`; 960×544 cut off its bottom), and 0.94 scale is nearly 1:1.
+   Owner feedback from the real Vita (2026-12-14): music OK, other maps OK, text / quality too low (this fix),
+   needs optimization, placement preview odd with touch (the right-stick cursor gives hover previews).
+7. Todo: GUI / tileset atlases are still 32-bit RGBA (3 × 16 MB); could go 16-bit if memory gets tight.
+8. Todo: test a big map (memory) and a campaign mission.
+
+## Phase 3: Input
+
+1. ✅ Front touch: Android gesture code via `kam_touch` (tap = left click, long press / two-finger tap =
+   right click, drag = pan, pinch = zoom). Verified with scripted taps (menu → Town Tutorial).
+2. ✅ Buttons (`KM_VitaMain.HandleButtons`): left stick / D-pad scroll the map, L / R zoom out / in,
+   Start / Square = Escape (menu, back), Triangle = center on last alert, Select = pause.
+   Scroll and zoom move the viewport directly (arrow keys through `kam_key` did not scroll).
+3. ✅ Right stick = mouse cursor drawn by the host (`vr_draw_cursor`), Cross / Circle = left / right
+   button (hold to drag). Hover works, so house / road placement previews follow it; pushing it to the
+   screen edge scrolls the map. Touching the screen hides it.
+4. Vita IME for text fields (player name, chat, save names).
+5. Debug: `ux0:data/kamremake/dbg_input.txt` scripts input (`frame x y` = tap, `frame b <hex mask> <frames>`
+   = hold buttons); `snap.ps1 -Install -At 30,60` takes Vita3K window screenshots.
+
+## Phase 4: Sound
+
+1. Sound effects: OpenAL-soft (VitaSDK package).
+2. Music: port `bass_android.c` (BASS API subset over minimp3 / libvorbisfile).
+   `bass.pas`, `Ogg.pas`, `Codec.pas`, `VorbisFile.pas` already link statically under `VITA`;
+   the headless build links only because nothing calls them yet (`--gc-sections`).
+
+## Phase 5: Game data and packaging
+
+1. Data from the user's Steam KaM TPR + KaM Remake installer → `ux0:data/kamremake/`.
+2. Memory budget: the Vita has ~256 MB usable; check texture loading (free CPU copies after upload, as drl-vita did).
+3. LiveArea art, `param.sfo`, versioned VPK.
+
+## Phase 6: Real hardware and release
+
+1. Test on the real Vita (alignment faults only show up there: `packed record` audit like drl-vita).
+2. Performance / battery: ✅ `ux0:data/kamremake/vita.cfg` (created with defaults on first start):
+   `fps=30` (frame cap, the loop sleeps the rest of the frame), `cpu=333|444`, `gpu=166|222` (bus and
+   crossbar follow). Defaults favour battery: 30 fps, 333 / 166. In Vita3K: menus 3.3 ms, game ~7 ms per frame. `kam.log` prints every 120 frames:
+   fps, engine ms (input + game update + GL calls), swap ms, slowest frame. Next: read those numbers
+   from the real Vita, then profile the hot spots (immediate-mode GL, terrain, sprite batching).
+   In Vita3K the engine part takes exactly 16.6 ms per frame (vitaGL probably waits for the GPU there).
+3. GitHub repo, AGPL-3.0, release VPK (no game data).

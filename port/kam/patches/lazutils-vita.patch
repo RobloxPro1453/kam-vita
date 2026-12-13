@@ -1,0 +1,24 @@
+diff --git a/components/lazutils/lazfileutils.inc b/components/lazutils/lazfileutils.inc
+index d747182..ea09e4e 100644
+--- a/components/lazutils/lazfileutils.inc
++++ b/components/lazutils/lazfileutils.inc
+@@ -219,8 +219,19 @@ begin
+ end;
+ 
+ function FilenameIsUnixAbsolute(const TheFilename: string): boolean;
++{$IFDEF VITA}
++var
++  i: Integer;
++{$ENDIF}
+ begin
+   Result:=(TheFilename<>'') and (TheFilename[1]='/');
++  {$IFDEF VITA}
++  // PS Vita paths start with a device ("ux0:data/...")
++  if not Result then
++    for i:=1 to Length(TheFilename) do
++      if TheFilename[i]=':' then exit(i>1)
++      else if TheFilename[i]='/' then break;
++  {$ENDIF}
+ end;
+ 
+ function CreateAbsolutePath(const Filename, BaseDirectory: string): string;

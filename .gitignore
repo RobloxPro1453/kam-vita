@@ -1,0 +1,13 @@
+# build output and downloaded sources
+out/
+ref/
+*.vpk
+*.elf
+*.velf
+*.o
+*.ppu
+
+# never commit Sony's shader compiler or game data
+*.suprx
+data/
+kamremake/
