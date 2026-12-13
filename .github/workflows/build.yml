@@ -26,9 +26,9 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Cache Vita FPC
+      - name: Restore Vita FPC
         id: fpc
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /opt/fpc-vita
           key: fpc-vita-${{ hashFiles('scripts/build-fpc.sh', 'port/fpc/*.patch') }}
@@ -36,6 +36,13 @@ jobs:
       - name: Build Vita FPC (drl-vita recipe)
         if: steps.fpc.outputs.cache-hit != 'true'
         run: bash scripts/build-fpc.sh
+
+      - name: Save Vita FPC
+        if: steps.fpc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/fpc-vita
+          key: ${{ steps.fpc.outputs.cache-primary-key }}
 
       - name: VitaSDK packages
         run: |

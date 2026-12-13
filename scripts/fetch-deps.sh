@@ -18,6 +18,7 @@ fetch() {
   rm -rf "$3"
   mkdir -p "$3"
   git -C "$3" init -q
+  git -C "$3" config core.autocrlf false   # same bytes on Windows and Linux, the patches expect them
   git -C "$3" remote add origin "$1"
   git -C "$3" fetch -q --depth 1 origin "$2"
   git -C "$3" checkout -q FETCH_HEAD

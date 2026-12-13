@@ -1,23 +1,12 @@
 diff --git a/Source/PascalScriptFPC.inc b/Source/PascalScriptFPC.inc
-index a6d1997..11146e7 100644
+index ea60b99..11146e7 100644
 --- a/Source/PascalScriptFPC.inc
 +++ b/Source/PascalScriptFPC.inc
-@@ -1,7 +1,17 @@
--  {$IF (defined(cpuaarch64) or defined(cpuarm))}
-+  // KaM: aarch64 uses native aarch64.inc caller, since FPC 3.2.2 has no Rtti.Invoke manager for aarch64
+@@ -1,5 +1,6 @@
+   // KaM: aarch64 uses native aarch64.inc caller, since FPC 3.2.2 has no Rtti.Invoke manager for aarch64
+-  {$IF defined(cpuarm)}
 +  // KaM Vita: use the native arm.inc caller (EABIHF) instead of Rtti.Invoke
 +  {$IF defined(cpuarm) and not defined(VITA)}
      {$DEFINE USEINVOKECALL}
    {$IFEND}
  
-+  // KaM Android port compiles the engine with string = UnicodeString (DelphiUnicode mode), same as Delphi,
-+  // so script 'string' must map to UnicodeString too (as it does in Delphi 2009+)
-+  {$IFDEF ANDROID}
-+    {$DEFINE PS_KMR_UNICODE_STRING}
-+  {$ENDIF}
-+
-+
-+
- 
- 
-   {$DEFINE PS_HAVEVARIANT}
