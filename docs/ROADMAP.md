@@ -314,6 +314,13 @@ Full plan and the owner's feedback: [VITA_UX.md](VITA_UX.md).
       picture / gameplay, stick speed, mods / language; no hidden-panel holes, no replay block), the
       scroll speed slider now sets the left stick's map speed. Load page opens with the top save
       picked (minimap shown, Cross loads). List hint shows L/R.
+- [x] Round 16 (owner): menu sliders ran backwards (Right lowered the value: the engine's wheel step is
+      inverted), now Right = more, set directly. The rear two-finger tap that toggles the side panel
+      fired when a palm on the pad edge joined a dragging finger (panel popped open while sliding the
+      map): now both fingers must land together on the inner pad and stay still. The 2 s 'hitch' in the
+      round 11 log was quitting to the menu, not play. Boot: the tileset CRC (saves store it) is cached
+      in ux0:data/kamremake/tiles.crc keyed by tiles.json size and date (skips a full JSON re-serialize).
+- [ ] Options: bigger controls (owner: still too small)
 - [ ] Menu shell: L/R tabs
 - [ ] Boot: font / GUIMain texture cache (the remaining big items above)
 - [ ] In-game: context panel, top resource strip, cursor magnetism on units

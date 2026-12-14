@@ -1403,8 +1403,119 @@ index c12f560..a505da8 100644
      LoadLIBXFile(Format(aPathTemplate, [gResLocales[I].Code]), fTexts[I], aFullScan);
  end;
  
+diff --git a/src/res/KM_ResTileset.pas b/src/res/KM_ResTileset.pas
+index b445e18..3de0b47 100644
+--- a/src/res/KM_ResTileset.pas
++++ b/src/res/KM_ResTileset.pas
+@@ -43,6 +43,11 @@ type
+     function GetTilesJsonPath: string;
+ 
+     function GetTileParams(aIndex: Word): TKMTileParams;
++    {$IFDEF VITA}
++    function VitaCRCKey: string;
++    function VitaCachedCRC: Boolean;
++    procedure VitaStoreCRC;
++    {$ENDIF}
+   protected
+     // For Batcher
+     property Tiles: TKMTilesParamsArray read fTiles write fTiles;
+@@ -120,6 +125,67 @@ const
+ 
+ 
+ { TKMResTileset }
++{$IFDEF VITA}
++// tiles.json size and date: if either changes, the cached CRC is stale
++function TKMResTileset.VitaCRCKey: string;
++var
++  sr: TSearchRec;
++begin
++  Result := '';
++  if FindFirst(GetTilesJsonPath, faAnyFile, sr) = 0 then
++  begin
++    Result := IntToStr(sr.Size) + ' ' + IntToStr(sr.Time);
++    FindClose(sr);
++  end;
++end;
++
++
++function TKMResTileset.VitaCachedCRC: Boolean;
++var
++  sl: TStringList;
++  key: string;
++begin
++  Result := False;
++  key := VitaCRCKey;
++  if (key = '') or not FileExists(ExeDir + 'tiles.crc') then Exit;
++  sl := TStringList.Create;
++  try
++    try
++      sl.LoadFromFile(ExeDir + 'tiles.crc');
++      if (sl.Count >= 2) and (sl[0] = key) then
++      begin
++        fCRC := StrToQWord(sl[1]);
++        Result := True;
++      end;
++    except
++      Result := False;
++    end;
++  finally
++    sl.Free;
++  end;
++end;
++
++
++procedure TKMResTileset.VitaStoreCRC;
++var
++  sl: TStringList;
++begin
++  sl := TStringList.Create;
++  try
++    try
++      sl.Add(VitaCRCKey);
++      sl.Add(IntToStr(fCRC));
++      sl.SaveToFile(ExeDir + 'tiles.crc');
++    except
++      // no cache: next boot computes it again
++    end;
++  finally
++    sl.Free;
++  end;
++end;
++{$ENDIF}
++
++
+ constructor TKMResTileset.Create;
+ var
+ //  I: Integer;
+@@ -132,12 +198,20 @@ begin
+   fJsonDoc.LoadFromFile(GetTilesJsonPath);
+   LoadFromJson;
+ 
+-  crcStream := TKMemoryStreamBinary.Create;
+-  try
+-    SaveToJson(True, crcStream);
+-    fCRC := Adler32CRC(crcStream);
+-  finally
+-    crcStream.Free;
++  {$IFDEF VITA}
++  // The CRC (saves store it) re-serializes the whole tileset to JSON: ~0.2 s on the Vita.
++  // Keep it in a small file keyed by the JSON's size and date, recompute only when those change.
++  if not VitaCachedCRC then
++  {$ENDIF}
++  begin
++    crcStream := TKMemoryStreamBinary.Create;
++    try
++      SaveToJson(True, crcStream);
++      fCRC := Adler32CRC(crcStream);
++    finally
++      crcStream.Free;
++    end;
++    {$IFDEF VITA}VitaStoreCRC;{$ENDIF}
+   end;
+ 
+   InitMirrorTiles;
 diff --git a/src/res/KM_Resource.pas b/src/res/KM_Resource.pas
-index 11a8f37..5a53d0d 100644
+index 11a8f37..9f420e8 100644
 --- a/src/res/KM_Resource.pas
 +++ b/src/res/KM_Resource.pas
 @@ -38,6 +38,7 @@ type
@@ -1424,7 +1535,15 @@ index 11a8f37..5a53d0d 100644
  
      procedure UpdateStateIdle;
  
-@@ -213,8 +214,10 @@ begin
+@@ -179,6 +180,7 @@ begin
+   LoadLocaleAndFonts(aLocale, aLoadFullFonts);
+ 
+   fTileset := TKMResTileset.Create;
++  {$IFDEF VITA}gLog.AddTime('Tileset ready');{$ENDIF}
+   if not SKIP_RENDER then
+   begin
+     if fSprites.Sprites[rxTiles].RXData.Count <> TILES_CNT then
+@@ -213,8 +215,10 @@ begin
  
    gResTexts := TKMTextLibraryMulti.Create;
    gResTexts.LoadLocale(ExeDir + 'data' + PathDelim + 'text' + PathDelim + 'text.%s.libx', False);
@@ -1435,7 +1554,7 @@ index 11a8f37..5a53d0d 100644
  end;
  
  
-@@ -241,9 +244,7 @@ begin
+@@ -241,9 +245,7 @@ begin
  end;
  
  
@@ -1446,7 +1565,7 @@ index 11a8f37..5a53d0d 100644
  begin
    if fInterpolation = nil then
    begin
-@@ -251,6 +252,18 @@ begin
+@@ -251,6 +253,18 @@ begin
      fInterpolation := TKMResInterpolation.Create;
      fInterpolation.LoadFromFile(ExeDir + 'data' + PathDelim + 'defines' + PathDelim + 'interp.dat');
    end;

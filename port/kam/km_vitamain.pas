@@ -118,6 +118,8 @@ var
   // Rear touch pad gestures
   gRear: TRearState = rsIdle;
   gRearX0, gRearY0, gRearD0, gRearDist, gRearWheel: Single;
+  gRearTap: Boolean; // the two-finger touch may still be a panel tap
+  gRearTX, gRearTY, gRearTX1, gRearTY1: Single; // where those two fingers came down
   gRearT0: Int64;
 
   // Side panel in game (Start toggles it)
@@ -588,6 +590,9 @@ end;
 procedure FocusStep(aBtn: LongWord);
 var
   list: TArray<TKMControl>;
+  pos, step: Integer;
+  tb: TKMTrackBar;
+  ev: TNotifyEvent;
 begin
   list := NavTargets;
   if (gMode = imFocus) and FocusAlive(list) then
@@ -595,10 +600,23 @@ begin
     // Inside a list Up / Down move the selection; at its ends the focus leaves the list
     if (aBtn = BTN_UP) and ListKey(gFocus, VK_UP) then Exit;
     if (aBtn = BTN_DOWN) and ListKey(gFocus, VK_DOWN) then Exit;
-    // Sliders: Left / Right change the value (mouse wheel over the slider)
+    // Sliders: Right = more, Left = less (set directly: the engine's wheel step runs the other way)
     if (gFocus is TKMTrackBar) and (aBtn in [BTN_LEFT, BTN_RIGHT]) then
     begin
-      kam_wheel(IfThen(aBtn = BTN_RIGHT, 1, -1), Round(gFocusX), Round(gFocusY));
+      tb := TKMTrackBar(gFocus);
+      pos := tb.Position;
+      step := tb.Step;
+      if step < 1 then step := 1;
+      if aBtn = BTN_RIGHT then Inc(pos, step) else Dec(pos, step);
+      if pos < tb.MinValue then pos := tb.MinValue;
+      if pos > tb.MaxValue then pos := tb.MaxValue;
+      if pos <> tb.Position then
+      begin
+        tb.Position := pos;
+        ev := tb.OnChange;
+        if Assigned(ev) then ev(tb);
+        if gSoundPlayer <> nil then gSoundPlayer.Play(sfxnButtonClick);
+      end;
       Exit;
     end;
   end;
@@ -697,6 +715,15 @@ begin
 end;
 
 // ---- Rear touch pad: a second hand (grab-pan, pinch zoom, two-finger tap), not a mouse ----
+// Away from the band where the hands holding the Vita rest
+function RearInner(aX, aY: Single): Boolean;
+const
+  EDGE = 0.08;
+begin
+  Result := (aX >= gVirtW * EDGE) and (aX <= gVirtW * (1 - EDGE))
+    and (aY >= gVirtH * EDGE) and (aY <= gVirtH * (1 - EDGE));
+end;
+
 procedure HandleRearPad(const aIn: TVrInput; vp: TKMViewport);
 const
   EDGE = 0.08;      // touches that start in this band are the hands holding the Vita
@@ -718,8 +745,9 @@ begin
 
   if aIn.BackTouches = 0 then
   begin
-    // Two-finger tap: pin / unpin the side panel
-    if (gRear = rsTwo) and (vr_time_us - gRearT0 < TAP_US) and (vp <> nil) then
+    // Two-finger tap: pin / unpin the side panel. Only a deliberate one: both fingers came down
+    // together on the inner pad, nothing was dragging, and neither finger moved
+    if (gRear = rsTwo) and gRearTap and (vr_time_us - gRearT0 < TAP_US) and (vp <> nil) then
       SetSidebar(not gSidebarPinned);
     gRear := rsIdle;
     Exit;
@@ -730,6 +758,10 @@ begin
     d := Hypot(aIn.BX1 - aIn.BX, aIn.BY1 - aIn.BY);
     if gRear in [rsIdle, rsPending, rsPan] then
     begin
+      // A palm resting on the edge next to a dragging finger is not a tap (round 15: the panel
+      // popped open while the owner slid the map with a troop selected)
+      gRearTap := (gRear in [rsIdle, rsPending]) and RearInner(aIn.BX, aIn.BY) and RearInner(aIn.BX1, aIn.BY1);
+      gRearTX := aIn.BX; gRearTY := aIn.BY; gRearTX1 := aIn.BX1; gRearTY1 := aIn.BY1;
       gRear := rsTwo;
       gRearT0 := vr_time_us;
       gRearD0 := d;
@@ -739,6 +771,9 @@ begin
     if gRear in [rsTwo, rsPinch] then
     begin
       if Abs(d - gRearD0) > PINCH_MIN then gRear := rsPinch;
+      if (Hypot(aIn.BX - gRearTX, aIn.BY - gRearTY) > MOVE_MIN)
+      or (Hypot(aIn.BX1 - gRearTX1, aIn.BY1 - gRearTY1) > MOVE_MIN) then
+        gRearTap := False;
       if (gRear = rsPinch) and (vp <> nil) and (gRearDist > 1) then
         vp.Zoom := vp.Zoom * Power(d / gRearDist, 2); // small pad: amplified
       gRearDist := d;
