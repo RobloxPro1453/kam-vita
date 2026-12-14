@@ -139,6 +139,13 @@ Goal: every KaM unit compiles with `ppcrossarm`, and the linked ELF boots to the
   Free memory is logged to kam.log at start (`[gl] free memory`). New VPK copied to the Vita (`ux0:kamremake.vpk`),
   ELF kept as `port/kam/out/kamvita_on_vita.elf`. If it still crashes: the console has less free memory
   (user plugins, or no extended mode): then lower the loading peak or use a runtime-sized second heap.
+- Second real-Vita run (heap 224 MB): kam.log showed `[gl] free memory: user 11 MB`, then
+  `EThread: Failed to create new thread` while loading fonts and a crash in `vr_event_set`. Root cause of both
+  crashes: `vita-mksfoex -s ATTRIBUTE2=12` stored the value as a **string**, so the console ignored it and gave
+  the normal 256 MB, not the extended ~365 MB (Vita3K ignores the attribute). Fixed with `-d ATTRIBUTE2=12`
+  (integer, like GTA SA / Vampire Survivors VPKs). The vitaGL splash (logo + hex shader hash) is vitaGL
+  compiling shaders on first start.
+- LiveArea background did not show: the template had content-rev 1 (cached); now style a5, content-rev 3.
 - How the dump was read: get the `.psp2dmp` over USB (VitaShell, `ux0:data/`), parse it with vita-parse-core
   (github.com/xyzz/vita-parse-core, needs `port/kam/out/kamvita.elf` from the same build), then addr2line the PC.
   Keep the ELF of every VPK given to the owner.

@@ -100,7 +100,7 @@ if ($LASTEXITCODE) { throw "link failed" }
 
 vita-elf-create "$out\kamvita.elf" "$out\kamvita.velf"
 vita-make-fself -s "$out\kamvita.velf" "$out\eboot.bin"
-vita-mksfoex -s TITLE_ID=KAMR00001 -s ATTRIBUTE2=12 "KaM Remake" "$out\param.sfo"
+vita-mksfoex -s TITLE_ID=KAMR00001 -d ATTRIBUTE2=12 "KaM Remake" "$out\param.sfo"
 $s = "$here\sce_sys"
 vita-pack-vpk -s "$out\param.sfo" -b "$out\eboot.bin" `
     -a "$s\icon0.png=sce_sys/icon0.png" `
