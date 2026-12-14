@@ -1130,7 +1130,7 @@ end;
 procedure HandleButtons(const aIn: TVrInput; aDt: Single);
 var
   vp: TKMViewport;
-  dx, dy: Single;
+  dx, dy, sp: Single;
   pos: TKMPointF;
   ordering: Boolean;
 begin
@@ -1147,15 +1147,14 @@ begin
   begin
     dx := Axis(aIn.LX);
     dy := Axis(aIn.LY);
-    // PS TV controller (no touch, no rear pad): L3 / R3 held = zoom out / in
-    if aIn.Buttons and BTN_L3 <> 0 then vp.Zoom := vp.Zoom * Power(0.5, aDt);
-    if aIn.Buttons and BTN_R3 <> 0 then vp.Zoom := vp.Zoom * Power(2.0, aDt);
     if (dx <> 0) or (dy <> 0) then
     begin
-      // SCROLL_SPEED screen pixels per frame at 30 fps at full tilt, whatever the zoom
+      // SCROLL_SPEED screen pixels per frame at 30 fps at full tilt, whatever the zoom,
+      // times the options page "scroll speed" (default 5 = x1.0, slider ends x0.8 .. x2.8)
+      sp := SCROLL_SPEED * (0.8 + 0.04 * gGameSettings.ScrollSpeed) * aDt * 30 / (CELL_SIZE_PX * vp.Zoom);
       pos := vp.Position;
-      pos.X := pos.X + dx * Abs(dx) * SCROLL_SPEED * aDt * 30 / (CELL_SIZE_PX * vp.Zoom);
-      pos.Y := pos.Y + dy * Abs(dy) * SCROLL_SPEED * aDt * 30 / (CELL_SIZE_PX * vp.Zoom);
+      pos.X := pos.X + dx * Abs(dx) * sp;
+      pos.Y := pos.Y + dy * Abs(dy) * sp;
       vp.Position := pos;
     end;
   end;
@@ -1393,6 +1392,7 @@ begin
       'R': s := 'R';
       'S': s := 'START';
       'E': s := 'SELECT';
+      'P': s := 'L/R';
     end;
     TKMRenderUI.WriteShape(X - 14, Y - 9, 28, 18, $F0181818, $FF808080);
     TKMRenderUI.WriteText(X - 14, Y - 7, 28, s, fntMini, taCenter, $FFFFFFFF);
@@ -1706,7 +1706,7 @@ begin
     Add('x', Tr('Select', 'Se'#$E7));
     Add('o', Tr('Back', 'Geri'));
     if (gMode = imFocus) and (gFocus is TKMSearchableList) then
-      Add('L', Tr('Page', 'Sayfa'));
+      Add('P', Tr('Page', 'Sayfa'));
   end
   else
   begin

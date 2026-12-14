@@ -707,10 +707,47 @@ index b20a2b4..e835974 100644
    if OVERLAY_RESOLUTIONS then
    begin
 diff --git a/src/gui/pages_common/KM_GUICommonOptions.pas b/src/gui/pages_common/KM_GUICommonOptions.pas
-index 8bf8f90..33503ff 100644
+index 8bf8f90..dfd38f4 100644
 --- a/src/gui/pages_common/KM_GUICommonOptions.pas
 +++ b/src/gui/pages_common/KM_GUICommonOptions.pas
-@@ -278,6 +278,11 @@ begin
+@@ -179,6 +179,28 @@ begin
+ 
+     case fOptionsKind of
+       guiOptMenu: begin
++                    {$IFDEF VITA}
++                    // Console layout: what you change most first, nothing PC-only, no holes.
++                    // Column 1: sound, picture. Column 2: gameplay, stick speed, mods. Column 3: language.
++                    topBlock := 0;
++                    leftBlock := 0;
++                    CreateSound(topBlock, leftBlock);
++                    CreateGraphics(topBlock, leftBlock);
++                    CreateRes(topBlock, leftBlock);    // hidden, no space
++                    CreateVideos(topBlock, leftBlock); // hidden, no space
++                    bottomLine := topBlock + 10;
++
++                    topBlock := 0;
++                    leftBlock := 300;
++                    CreateGameplay(topBlock, leftBlock);
++                    CreateControls(topBlock, leftBlock);
++                    CreateMods(topBlock, leftBlock);
++                    CreateReplay(topBlock, leftBlock); // no replays on the Vita: hidden
++
++                    topBlock := 0;
++                    leftBlock := 600;
++                    CreateLanguages(topBlock, leftBlock);
++                    {$ELSE}
+                     //--- Column 1 --------------------------------------------------------------
+                     topBlock := 0;
+                     leftBlock := 0;
+@@ -202,6 +224,7 @@ begin
+                     leftBlock := 600;
+ 
+                     CreateLanguages(topBlock, leftBlock);
++                    {$ENDIF}
+                   end;
+       guiOptGame: begin
+                     //--- Column 1 --------------------------------------------------------------
+@@ -278,6 +301,11 @@ begin
  
      Button_ResApply := TKMButton.Create(Panel_Res, 10, 125, 260, 30, gResTexts[TX_MENU_OPTIONS_APPLY], bsMenu);
      Button_ResApply.OnClick := ApplyResolution;
@@ -722,7 +759,7 @@ index 8bf8f90..33503ff 100644
  end;
  
  
-@@ -309,6 +314,12 @@ begin
+@@ -309,6 +337,12 @@ begin
        CheckBox_ShadowQuality := TKMCheckBox.Create(Panel_GFX, 10, 90, 260, 20, gResTexts[TX_MENU_OPTIONS_SHADOW_QUALITY], fntMetal);
        CheckBox_ShadowQuality.OnClick := Change;
        Inc(top, 40);
@@ -735,7 +772,7 @@ index 8bf8f90..33503ff 100644
      end;
  
      TrackBar_Brightness := TKMTrackBar.Create(Panel_GFX, 10, top, 256, OPT_SLIDER_MIN,OPT_SLIDER_MAX);
-@@ -359,6 +370,10 @@ begin
+@@ -359,6 +393,10 @@ begin
    {$IF NOT DEFINED(VIDEOS) AND NOT DEFINED(ANDROID)} // Android plays videos through the host player
    Panel_Video.Hide; //Hide panel when no videos defined
    {$IFEND}
@@ -746,7 +783,18 @@ index 8bf8f90..33503ff 100644
  
  end;
  
-@@ -402,6 +417,9 @@ begin
+@@ -387,8 +425,8 @@ end;
+ 
+ procedure TKMGUICommonOptions.CreateControls(var aTopBlock: Integer; var aLeftBlock: Integer);
+ begin
+-  // Controls section
+-  Panel_Ctrl := TKMPanel.Create(Panel_Options, aLeftBlock, aTopBlock, 280, 120);
++  // Controls section (Vita: only the scroll speed, which sets the left stick's map speed)
++  Panel_Ctrl := TKMPanel.Create(Panel_Options, aLeftBlock, aTopBlock, 280, {$IFDEF VITA}75{$ELSE}120{$ENDIF});
+   NextBlock(aTopBlock, Panel_Ctrl, 5);
+   Panel_Ctrl.Anchors := [anLeft];
+     TKMLabel.Create(Panel_Ctrl,6,0,270,20,gResTexts[TX_MENU_OPTIONS_CONTROLS],fntOutline,taLeft);
+@@ -402,6 +440,9 @@ begin
      Button_OptionsKeys := TKMButton.Create(Panel_Ctrl, 10, 77, 260, 30, gResTexts[TX_MENU_OPTIONS_KEYBIND], bsMenu);
      Button_OptionsKeys.Anchors := [anLeft];
      Button_OptionsKeys.OnClick := KeysClick;
@@ -755,6 +803,31 @@ index 8bf8f90..33503ff 100644
 +    {$ENDIF}
  end;
  
+ 
+@@ -421,8 +462,10 @@ begin
+   strSaveWareDistribution := gResTexts[TX_MENU_OPTIONS_SAVE_WARE_DISTRIBUTION];
+   gRes.Fonts[fntMetal].GetTextSize(strSaveWareDistribution, linesSaveWareDistribution);
+ 
++  {$IFNDEF VITA} // the Vita layout starts column 2 with this block
+   if IsMenu then
+     Inc(aTopBlock, 40 - 20*(linesSavePT + linesAutosavePTEnd + linesSaveWareDistribution - 2));
++  {$ENDIF}
+ 
+   Panel_Game := TKMPanel.Create(Panel_Options, aLeftBlock, aTopBlock, 280, 50 + 20*(linesSavePT + linesAutosavePTEnd));
+ 
+@@ -517,6 +560,13 @@ begin
+   Panel_Replays.Height := height;
+   Bevel_Replays.Height := Panel_Replays.Height - 20;
+ 
++  {$IFDEF VITA}
++  if IsMenu then
++  begin
++    Panel_Replays.Hide; // the Vita menu has no replays
++    Exit;
++  end;
++  {$ENDIF}
+   NextBlock(aTopBlock, Panel_Replays);
+ end;
  
 diff --git a/src/gui/pages_game/KM_GUIGameBuild.pas b/src/gui/pages_game/KM_GUIGameBuild.pas
 index 0e749ca..f6701c4 100644
@@ -800,10 +873,51 @@ index 0e749ca..f6701c4 100644
  begin
    Result := Panel_Build.Visible;
 diff --git a/src/gui/pages_menu/KM_GUIMenuLoad.pas b/src/gui/pages_menu/KM_GUIMenuLoad.pas
-index 928d4fd..414352d 100644
+index 928d4fd..74365a5 100644
 --- a/src/gui/pages_menu/KM_GUIMenuLoad.pas
 +++ b/src/gui/pages_menu/KM_GUIMenuLoad.pas
-@@ -467,7 +467,11 @@ begin
+@@ -87,7 +87,11 @@ begin
+   OnEscKeyDown := EscKeyDown;
+ 
+   fMinimap := TKMMinimapMission.Create(True);
++  {$IFDEF VITA}
++  fSaves := TKMSavesCollection.Create(smByDateDesc); // newest first: the top row is what you want
++  {$ELSE}
+   fSaves := TKMSavesCollection.Create;
++  {$ENDIF}
+ 
+   fLoadKind := gsmNoStart;
+ 
+@@ -105,6 +109,10 @@ begin
+     ColumnBox_Load.SearchColumn := 1;
+     ColumnBox_Load.ColumnIdForScroll := 2;
+     ColumnBox_Load.OnColumnClick := Load_Sort;
++    {$IFDEF VITA}
++    ColumnBox_Load.SortIndex := 2; // date, newest first (Show re-applies this sort)
++    ColumnBox_Load.SortDirection := sdDown;
++    {$ENDIF}
+     ColumnBox_Load.OnChange := Load_ListClick;
+     ColumnBox_Load.OnDoubleClick := LoadClick;
+     ColumnBox_Load.ShowHintWhenShort := True;
+@@ -363,6 +371,17 @@ begin
+         ColumnBox_Load.ItemIndex := I;
+         LoadMinimap;
+       end;
++
++    {$IFDEF VITA}
++    // A pad has no hover: open with the top save picked, so Cross loads it and the minimap shows
++    if (ColumnBox_Load.ItemIndex = -1) and (fSaves.Count > 0) then
++    begin
++      ColumnBox_Load.ItemIndex := 0;
++      fLastSaveFileName := fSaves[0].FileName;
++      UpdateUI; // sets the load kind the minimap needs
++      LoadMinimap;
++    end;
++    {$ENDIF}
+   finally
+     fSaves.Unlock;
+   end;
+@@ -467,7 +486,11 @@ begin
    //Scan should be terminated, it is no longer needed
    fSaves.TerminateScan;
  

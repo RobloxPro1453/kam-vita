@@ -106,7 +106,7 @@ and add the game data from your own copy (see Install).
 of the original *Knights and Merchants* (Steam / GOG "Knights and Merchants" or a CD).
 
 **Which consoles?** PS Vita 1000 (OLED), PS Vita 2000 (slim) and PS TV, on HENkaku / h-encore / Ensō.
-The PS TV has no touch screen or rear pad: zoom with L3 / R3 (press the sticks) on the controller.
+The PS TV has no touch screen or rear pad, so zoom is not available there yet.
 
 **Multiplayer, map editor?** Not yet: the port is single player (campaigns, single maps, tutorials, saves).
 

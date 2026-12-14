@@ -308,7 +308,13 @@ Full plan and the owner's feedback: [VITA_UX.md](VITA_UX.md).
       (holding L for long tired the hand): then L / R turn the pages, Cross takes, Circle closes; hold
       and release still works. PS TV: L3 / R3 zoom (Ext2 controller read; no touch there).
       GitHub: keyword-rich README (title, intro, FAQ), new screenshots, issue template, first release tag.
-- [ ] Menu shell: L/R tabs, console layout for the options page
+- [x] Round 15 (owner): the round 14 Ext2 controller read left both sticks dead on a real Vita
+      (`sceCtrlPeekBufferPositiveExt2` reads with its own sampling mode, never set): back to the plain
+      read, L3 / R3 zoom dropped (a Vita has no stick clicks). Options page: console layout (sound and
+      picture / gameplay, stick speed, mods / language; no hidden-panel holes, no replay block), the
+      scroll speed slider now sets the left stick's map speed. Load page opens with the top save
+      picked (minimap shown, Cross loads). List hint shows L/R.
+- [ ] Menu shell: L/R tabs
 - [ ] Boot: font / GUIMain texture cache (the remaining big items above)
 - [ ] In-game: context panel, top resource strip, cursor magnetism on units
 - [ ] Boot: atlas cache, sliced texture uploads, late campaign scan
