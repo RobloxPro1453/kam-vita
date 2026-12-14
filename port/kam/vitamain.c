@@ -28,6 +28,7 @@
 
 typedef void *(*vr_proc_lookup_fn)(const char *name);
 extern void vr_set_proc_lookup(vr_proc_lookup_fn fn);
+extern void vr_log_printf(const char *fmt, ...);
 
 static float g_sx = 1.0f, g_sy = 1.0f;
 static int g_vw = SCREEN_W, g_vh = SCREEN_H;
@@ -251,7 +252,7 @@ int vr_gl_init(int vw, int vh)
     SceKernelFreeMemorySizeInfo mi;
     mi.size = sizeof(mi);
     sceKernelGetFreeMemorySize(&mi);
-    sceClibPrintf("[gl] free memory: user %d MB, cdram %d MB, phycont %d MB\n",
+    vr_log_printf("[gl] free memory: user %d MB, cdram %d MB, phycont %d MB\n",
                   mi.size_user >> 20, mi.size_cdram >> 20, mi.size_phycont >> 20);
     /* Legacy pool: memory for immediate mode (glBegin/glEnd), which KaM uses everywhere */
     if (!vglInitExtended(8 * 1024 * 1024, SCREEN_W, SCREEN_H, 16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE))

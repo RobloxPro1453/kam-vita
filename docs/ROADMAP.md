@@ -117,4 +117,28 @@ Goal: every KaM unit compiles with `ppcrossarm`, and the linked ELF boots to the
    fps, engine ms (input + game update + GL calls), swap ms, slowest frame. Next: read those numbers
    from the real Vita, then profile the hot spots (immediate-mode GL, terrain, sprite batching).
    In Vita3K the engine part takes exactly 16.6 ms per frame (vitaGL probably waits for the GPU there).
-3. GitHub repo, AGPL-3.0, release VPK (no game data).
+3. GitHub repo, AGPL-3.0, release VPK (no game data): https://github.com/RobloxPro1453/kam-vita,
+   local clone `github/` (push authorized by the owner). CI `.github/workflows/build.yml` in `vitasdk/vitasdk`:
+   `scripts/build-fpc.sh` (FPC 3.2.4 @66940ee + drl-vita patch @f9427be downloaded + our tthread patch, cached),
+   `scripts/fetch-deps.sh` (pinned sources + patches into `ref/`), `port/kam/build.sh` (Linux build.ps1).
+   First CI run: FPC built OK, failed at fetch-deps (pascalscript-vita.patch was relative to the pristine file;
+   regenerated on top of the aarch64 patch, commit 5c1ad2e). Second run: FPC built + cached, sources OK,
+   **`Build VPK` (port/kam/build.sh) failed**. Next: read its log (logs need a signed-in browser) and fix Linux-only issues (file name case, paths).
+   LiveArea art in `port/kam/sce_sys` (made by `make_images.py`), packed by both build scripts.
+   README screenshots in `github/docs/img` (Vita3K, `snap.ps1` + `dbg_input.txt`).
+
+## Open bug (2026-12-14): crash on the real Vita
+
+- Owner reports **C2-12828-1** on the real Vita, dump `ux0:data/psp2core-1797204232-0x0000353e09-eboot.bin.psp2dmp`.
+  Unknown when (boot or in game) and which VPK (the one copied to `D:\kamremake.vpk` over USB, without LiveArea).
+- C2-12828-1 = app crash (often a data abort: unaligned NEON/VFP or `packed record` access, which Vita3K ignores).
+- Cause found (vita-parse-core, ported to Python 3 in the scratchpad): `abort` from `std::terminate` in a
+  static constructor (`expression.o`, `operator new` failed) inside `__libc_init_array`, i.e. every malloc
+  failed before `main`: newlib could not allocate its 280 MB heap block. Fix: heap 224 MB (`port/rt/vitahost.c`);
+  160 MB was too small (loading the tutorial peaks above 150 MB). vitaGL now gets 116 MB ram pool in Vita3K.
+  Free memory is logged to kam.log at start (`[gl] free memory`). New VPK copied to the Vita (`ux0:kamremake.vpk`),
+  ELF kept as `port/kam/out/kamvita_on_vita.elf`. If it still crashes: the console has less free memory
+  (user plugins, or no extended mode): then lower the loading peak or use a runtime-sized second heap.
+- How the dump was read: get the `.psp2dmp` over USB (VitaShell, `ux0:data/`), parse it with vita-parse-core
+  (github.com/xyzz/vita-parse-core, needs `port/kam/out/kamvita.elf` from the same build), then addr2line the PC.
+  Keep the ELF of every VPK given to the owner.

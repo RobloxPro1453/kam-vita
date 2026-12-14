@@ -29,8 +29,12 @@
 /* Main thread stack and newlib heap. KaM keeps its maps and resource tables in
  * the heap; vitaGL needs its own memory outside of it. */
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
-/* Needs the extended memory mode (param.sfo ATTRIBUTE2=12, ~365 MB for the app). */
-int _newlib_heap_size_user = 280 * 1024 * 1024;
+/* Uses the extended memory mode (param.sfo ATTRIBUTE2=12, ~365 MB for the app in Vita3K).
+ * newlib allocates this as one block before any constructor runs; if the block does not
+ * fit, every malloc fails and the app aborts at boot (C2-12828-1 on a real Vita with 280 MB).
+ * 224 MB leaves room for the code and vitaGL (which takes the rest). Town Tutorial: 71 MB
+ * Pascal / 95 MB newlib in game, but loading peaks above 150 MB (160 MB ran out of memory). */
+int _newlib_heap_size_user = 224 * 1024 * 1024;
 
 /* The embedded RTL's StackTop reads this symbol. Stack checking (-Ct) is
  * off, so it only needs to exist. */
