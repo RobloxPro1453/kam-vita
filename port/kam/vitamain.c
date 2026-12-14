@@ -901,7 +901,10 @@ void vr_set_clocks(int cpu, int gpu)
 
 /* Clock levels for the power governor (km_vitamain.pas): CPU / bus / GPU / GPU crossbar MHz */
 static const int CLK_CPU[3] = {222, 333, 444}, CLK_BUS[3] = {111, 166, 222},
-                 CLK_GPU[3] = {111, 166, 222}, CLK_XBAR[3] = {111, 111, 166};
+                 CLK_GPU[3] = {111, 166, 166}, CLK_XBAR[3] = {111, 111, 166};
+/* GPU tops out at 166 MHz: real-Vita logs show the swap waiting 0.2 ms at 222 MHz (the GPU idles,
+   the CPU is the limit), so the extra GPU clock only cost battery. If the swap time grows in
+   kam.log, raise it back. */
 static int g_clk_level = -1;
 static volatile int g_clk_boost;
 

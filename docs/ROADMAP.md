@@ -277,6 +277,13 @@ Full plan and the owner's feedback: [VITA_UX.md](VITA_UX.md).
       (`TKMResource.GetInterpolation`, touched in `GameLoadingStep`), not before the menu.
       Real-Vita boot breakdown (round 8 log): render init 0.33 s, GUI 0.6 s, GUIMain 1.05 s, tileset +
       transitions 0.5 s, locale texts 0.53 s, fonts 0.77 s, tile colours 0.65 s.
+- [x] Round 12 (owner): the wheel opens on holding L alone (0.25 s; L + left stick stays zoom).
+      In build mode R is the left button (place, hold + steer the right stick for long roads);
+      out of build mode R stays the order button.
+- [x] Real-Vita log round 11: 30 fps held, but 444 MHz 80-96 %: avg 16 ms, single 28-35 ms spikes blocked
+      every step down. Governor now steps up on one frame > 1.3 budget or two > 0.9 in a row, and
+      down while the worst frame stays under 1.25 budget at the slower clock. GPU top clock 166 MHz
+      (swap waits 0.2 ms: the GPU idles).
 - [ ] Menu shell: L/R tabs, console layout for the options page
 - [ ] Boot: font / GUIMain texture cache (the remaining big items above)
 - [ ] In-game: build wheel (hold L), context panel, top resource strip, cursor magnetism on units

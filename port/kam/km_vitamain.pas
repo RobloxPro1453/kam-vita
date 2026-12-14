@@ -92,7 +92,7 @@ var
   gClockLevel: Integer = 2;
   gGovSum: Single;
   gGovMax: Int64;
-  gGovN, gGovCalm, gGovHold: Integer;
+  gGovN, gGovCalm, gGovHold, gGovLate: Integer;
   gLevelFrames: array [0..2] of Cardinal; // frames spent per clock level (log)
   gOrdering: Boolean = False;   // order button held in game
   gOrderX, gOrderY: Single;     // where the order was given
@@ -132,6 +132,9 @@ var
   gWheel: Boolean;
   gWheelSel, gWheelLastSel: Integer;
   gWheelItems: array of Integer;   // VitaButton indexes on the ring
+  gLDownAt: Int64;
+  gLZoom: Boolean;
+  gRBuild: Boolean;  // R went down in build mode: it is the left button (place, drag roads)
 
   // ux0:data/kamremake/vita.cfg
   gFpsCap: Integer;     // frame rate limit (30 saves battery, 60 = smoothest)
@@ -801,7 +804,7 @@ begin
     Exit;
   end;
 
-  if not aMenu and Pressed(aIn, ORDER_BTNS) and not gOrdering then
+  if not aMenu and Pressed(aIn, ORDER_BTNS) and not gOrdering and not gRBuild then
   begin
     gOrdering := True;
     gOrderX := gCursorX;
@@ -814,8 +817,10 @@ begin
   if gMode <> imFocus then
     CursorButton(aIn, BTN_CROSS, MOUSE_LEFT);
   // R = order (right click): the right thumb stays on the stick to turn the facing arrow while R is held
+  // In build mode R places (left button): hold R and steer the right stick to lay a long road,
+  // the thumb never leaves the stick
   if not aMenu then
-    CursorButton(aIn, ORDER_BTNS, MOUSE_RIGHT);
+    CursorButton(aIn, ORDER_BTNS, IfThen(gRBuild, MOUSE_LEFT, MOUSE_RIGHT));
   // Order given: the cursor springs back to where it was given
   if gOrdering and (aMenu or (aIn.Buttons and ORDER_BTNS = 0)) then
   begin
@@ -886,9 +891,21 @@ begin
   ax := (aIn.RX - 128) / 127;
   ay := (aIn.RY - 128) / 127;
 
+  // L pressed: remember when; using the left stick with it means zoom, not the wheel
+  if Pressed(aIn, BTN_LTRIGGER or BTN_L1) then
+  begin
+    gLDownAt := vr_time_us;
+    gLZoom := False;
+  end;
+  if lHeld and ((Axis(aIn.LX) <> 0) or (Axis(aIn.LY) <> 0)) and not gWheel then
+    gLZoom := True;
+
   if not gWheel then
   begin
-    if not lHeld or not ((Hypot(ax, ay) > 0.5) or (aIn.Buttons and (BTN_UP or BTN_DOWN or BTN_LEFT or BTN_RIGHT) <> 0)) then
+    // Opens on a short hold of L alone (0.25 s), or at once with the right stick / D-pad
+    if not lHeld or gLZoom then Exit;
+    if not ((vr_time_us - gLDownAt > 250000) or (Hypot(ax, ay) > 0.5)
+    or (aIn.Buttons and (BTN_UP or BTN_DOWN or BTN_LEFT or BTN_RIGHT) <> 0)) then
       Exit;
     // Open: the houses this player may build now
     gWheel := True;
@@ -1021,7 +1038,10 @@ var
   ordering: Boolean;
 begin
   vp := GameViewport;
-  ordering := (vp <> nil) and (aIn.Buttons and ORDER_BTNS <> 0);
+  // R decides at press time what it is: placing (build mode) or an order
+  if Pressed(aIn, ORDER_BTNS) then
+    gRBuild := (vp <> nil) and (gCursor <> nil) and (gCursor.Mode <> cmNone);
+  ordering := (vp <> nil) and (aIn.Buttons and ORDER_BTNS <> 0) and not gRBuild;
   if (vp <> nil) and (kam_text_input_active = 0) and not ordering then
   begin
     dx := Axis(aIn.LX);
@@ -1332,7 +1352,7 @@ begin
       Add('x', Tr('Select', 'Se'#$E7));
       Add('R', Tr('Order', 'Emir'));
       Add('o', Tr('Cancel', #$130'ptal'));
-      Add('L', Tr('+ stick: Build', '+ analog: '#$130'n'#$15F'a'));
+      Add('L', Tr('Hold: Build', 'Bas'#$131'l'#$131': '#$130'n'#$15F'a'));
       Add('t', Tr('Alert', 'Uyar'#$131));
       Add('S', Tr('Panel', 'Panel'));
     end;
@@ -1397,9 +1417,12 @@ begin
     Dec(gGovHold);
     Exit;
   end;
-  // Running late: up at once
-  if (aBusy > 0.85 * budget) and (gClockLevel < gMaxLevel) then
+  // Running late: up at once on a clearly late frame, or after two late ones in a row
+  // (a single 28-35 ms spike every few seconds kept the CPU at 444 MHz 90 % of the time)
+  if aBusy > 0.9 * budget then Inc(gGovLate) else gGovLate := 0;
+  if ((aBusy > 1.3 * budget) or (gGovLate >= 2)) and (gClockLevel < gMaxLevel) then
   begin
+    gGovLate := 0;
     SetClockLevel(gClockLevel + 1);
     Exit;
   end;
@@ -1409,8 +1432,10 @@ begin
   if gGovN < gFpsCap then Exit; // judge once per second
   avg := gGovSum / gGovN;
   // Down only if the slower clock still leaves plenty of room, two seconds in a row
+  // Down when the average fits well at the slower clock; the worst frame may go a little over
+  // (one late frame now and then is invisible, the battery saving is not)
   if (gClockLevel > 0) and (avg * SLOWER[gClockLevel] < 0.72 * budget)
-  and (gGovMax * SLOWER[gClockLevel] < 1.0 * budget) then
+  and (gGovMax * SLOWER[gClockLevel] < 1.25 * budget) then
     Inc(gGovCalm)
   else
     gGovCalm := 0;

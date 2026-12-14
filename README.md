@@ -63,7 +63,7 @@ You need a hacked Vita or PS TV (HENkaku / h-encore / Ensō), VitaShell, and **y
 | <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Order: walk, attack (right click). Hold R and push the right stick to choose the facing |
 | <img src="docs/img/buttons/circle.svg" height="24" alt="Circle"> | Cancel: leave build mode, close the open panel |
 | <img src="docs/img/buttons/square.svg" height="24" alt="Square"> | Build menu (side panel) |
-| <img src="docs/img/buttons/l.svg" height="24" alt="L"> + <img src="docs/img/buttons/rstick.svg" height="24" alt="Right stick"> | Build wheel: point at a house, release L to place it. L + D-pad: road, field, vineyard, erase |
+| <img src="docs/img/buttons/l.svg" height="24" alt="L"> (hold) | Build wheel: point the right stick at a house, release L. L + D-pad: road, field, vineyard, erase. Then R places (hold R and steer for long roads) |
 | <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> | Walk through the side panel buttons (<img src="docs/img/buttons/cross.svg" height="16" alt="Cross"> presses) |
 | <img src="docs/img/buttons/triangle.svg" height="24" alt="Triangle"> | Go to the last alert |
 | <img src="docs/img/buttons/start.svg" height="24" alt="Start"> | Tap: side panel on / off. Hold: game menu |
