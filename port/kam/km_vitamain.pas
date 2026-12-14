@@ -15,7 +15,7 @@ implementation
 uses
   Classes, SysUtils, StrUtils, Math, vitart, KM_Defaults, KM_Points, KM_AndroidExports,
   KM_GameApp, KM_InterfaceGame, KM_Viewport, KM_ResKeys, KM_ResTypes,
-  KM_System, KM_Resource, KM_ResSprites, KM_Controls;
+  KM_System, KM_Resource, KM_ResSprites, KM_Controls, KM_Game, KM_InterfaceGamePlay;
 
 const
   // Menus: virtual screen 720 px high (menus need at least 1024x720), same aspect as the 960x544 display.
@@ -25,6 +25,9 @@ const
   VIRT_H = 720;
   GAME_W = 1016;
   GAME_H = 576;
+  // Mission results / statistics are laid out for the full 1024x768 design
+  STATS_W = 1355;
+  STATS_H = 768;
   CONFIG_FILE = 'vita.cfg';
   DATA_DIR = 'ux0:data/kamremake/';
 
@@ -50,7 +53,8 @@ procedure vr_gl_screenshot(aPath: PAnsiChar); cdecl; external name 'vr_gl_screen
 procedure vr_gl_set_virtual(aW, aH: LongInt); cdecl; external name 'vr_gl_set_virtual';
 procedure vr_draw_cursor(aX, aY: Single); cdecl; external name 'vr_draw_cursor';
 function vr_time_us: Int64; cdecl; external name 'vr_time_us';
-procedure vr_set_clocks(aCpu, aGpu: LongInt); cdecl; external name 'vr_set_clocks';
+procedure vr_clock_level(aLevel: LongInt); cdecl; external name 'vr_clock_level';
+function vr_clock_take_boost: LongInt; cdecl; external name 'vr_clock_take_boost';
 procedure vr_sleep_us(aUs: LongInt); cdecl; external name 'vr_sleep_us';
 procedure vr_pin_main_thread; cdecl; external name 'vr_pin_main_thread';
 procedure vr_batch_report; cdecl; external name 'vr_batch_report';
@@ -64,6 +68,7 @@ const
   BTN_UP = $0010; BTN_RIGHT = $0020; BTN_DOWN = $0040; BTN_LEFT = $0080;
   BTN_LTRIGGER = $0100; BTN_RTRIGGER = $0200; BTN_L1 = $0400; BTN_R1 = $0800;
   BTN_TRIANGLE = $1000; BTN_CIRCLE = $2000; BTN_CROSS = $4000; BTN_SQUARE = $8000;
+  ORDER_BTNS = BTN_CIRCLE or BTN_RTRIGGER or BTN_R1; // right click in game
   STICK_DEAD = 32;       // analog stick dead zone (center is 128)
   SPLASH_STEPS = 9;    // engine loading steps during kam_init (the log prints the real count)
   SCROLL_SPEED = 10;     // map scroll, virtual pixels per frame at full stick
@@ -76,6 +81,16 @@ var
   gQuit: Boolean;
   gShots: Boolean;
   gPrev: TVrInput;
+  gStatsPage: Boolean = False;
+  gAutoPower: Boolean = True;
+  gMaxLevel: Integer = 2;
+  gClockLevel: Integer = 2;
+  gGovSum: Single;
+  gGovMax: Int64;
+  gGovN, gGovCalm, gGovHold: Integer;
+  gLevelFrames: array [0..2] of Cardinal; // frames spent per clock level (log)
+  gOrdering: Boolean = False;   // order button held in game
+  gOrderX, gOrderY: Single;     // where the order was given
   gVirtW: Integer = VIRT_W;
   gVirtH: Integer = VIRT_H;
   gInGame: Boolean;
@@ -86,7 +101,6 @@ var
 
   // ux0:data/kamremake/vita.cfg
   gFpsCap: Integer;     // frame rate limit (30 saves battery, 60 = smoothest)
-  gCpu, gGpu: Integer;  // clocks in game (menus and loading always run at 444 / 222)
 
   // D-pad / L / R auto-repeat in menus
   gRepeatBtn: LongWord;
@@ -208,7 +222,22 @@ begin
 end;
 
 procedure MoveCursorTo(aX, aY: Single);
+var
+  dx, dy, d: Single;
 begin
+  // Holding an order: the cursor only turns the facing arrow, like the PC game restricts the
+  // mouse to the direction circle, so a held stick can't run off (and scroll the view)
+  if gOrdering then
+  begin
+    dx := aX - gOrderX;
+    dy := aY - gOrderY;
+    d := Hypot(dx, dy);
+    if d > DIR_CURSOR_CIRCLE_RAD then
+    begin
+      aX := gOrderX + dx * DIR_CURSOR_CIRCLE_RAD / d;
+      aY := gOrderY + dy * DIR_CURSOR_CIRCLE_RAD / d;
+    end;
+  end;
   gCursorX := EnsureRange(aX, 0, gVirtW - 1);
   gCursorY := EnsureRange(aY, 0, gVirtH - 1);
   gCursorShown := True;
@@ -369,6 +398,13 @@ begin
     Exit;
   end;
 
+  if not aMenu and Pressed(aIn, ORDER_BTNS) and not gOrdering then
+  begin
+    gOrdering := True;
+    gOrderX := gCursorX;
+    gOrderY := gCursorY;
+  end;
+
   ax := Axis(aIn.RX);
   ay := Axis(aIn.RY);
   if aMenu and (ax = 0) and (ay = 0) then
@@ -390,7 +426,14 @@ begin
   if aMenu then
     MouseButton(aIn, BTN_CIRCLE, MOUSE_RIGHT)
   else
-    MouseButton(aIn, BTN_CIRCLE or BTN_RTRIGGER or BTN_R1, MOUSE_RIGHT);
+    MouseButton(aIn, ORDER_BTNS, MOUSE_RIGHT);
+  // Order given: the cursor springs back to where it was given
+  if gOrdering and (aMenu or (aIn.Buttons and ORDER_BTNS = 0)) then
+  begin
+    gOrdering := False;
+    if not aMenu then
+      MoveCursorTo(gOrderX, gOrderY);
+  end;
 end;
 
 // In game:
@@ -401,8 +444,6 @@ end;
 //   Start / Square = menu / back, Select = pause.
 // While an order is held the view stays put, so the direction arrow stays on its target.
 procedure HandleButtons(const aIn: TVrInput);
-const
-  ORDER_BTNS = BTN_CIRCLE or BTN_RTRIGGER or BTN_R1;
 var
   vp: TKMViewport;
   dx, dy: Single;
@@ -566,27 +607,95 @@ begin
     vr_draw_cursor(gCursorX, gCursorY);
 end;
 
-// Menus and loading screens run at 444 / 222 MHz (loading a map is CPU bound), the game at vita.cfg clocks
+// Clocks: level 0 = 222 / 111 MHz, 1 = 333 / 166, 2 = 444 / 222 (CPU / GPU).
+// power=auto runs at the lowest level that keeps the frame rate, which is where the battery
+// goes: idle menus, a paused or quiet map need far less than a big battle. Loading (a long
+// frame, or the engine's loading callbacks) jumps straight to the top level.
 procedure ApplyClocks;
 begin
-  if gInGame then
-    vr_set_clocks(gCpu, gGpu)
+  vr_clock_level(gClockLevel);
+end;
+
+procedure SetClockLevel(aLevel: Integer);
+begin
+  aLevel := EnsureRange(aLevel, 0, gMaxLevel);
+  if not gAutoPower then aLevel := gMaxLevel;
+  gClockLevel := aLevel;
+  gGovSum := 0;
+  gGovMax := 0;
+  gGovN := 0;
+  gGovCalm := 0;
+  ApplyClocks;
+end;
+
+// aBusy: this frame's work (input, update, draw, swap) in microseconds
+procedure GovernClocks(aBusy: Int64);
+const
+  // Work time grows by this much one level down (clock ratio)
+  SLOWER: array [1..2] of Single = (333 / 222, 444 / 333);
+var
+  budget, avg: Single;
+begin
+  if not gAutoPower then Exit;
+  budget := 1000000 / gFpsCap;
+  // Loading (engine callback or a very long frame): full speed for the next 3 s
+  if (vr_clock_take_boost <> 0) or (aBusy > 3 * budget) then
+  begin
+    SetClockLevel(gMaxLevel);
+    gGovHold := 3 * gFpsCap;
+    Exit;
+  end;
+  if gGovHold > 0 then
+  begin
+    Dec(gGovHold);
+    Exit;
+  end;
+  // Running late: up at once
+  if (aBusy > 0.85 * budget) and (gClockLevel < gMaxLevel) then
+  begin
+    SetClockLevel(gClockLevel + 1);
+    Exit;
+  end;
+  gGovSum := gGovSum + aBusy;
+  if aBusy > gGovMax then gGovMax := aBusy;
+  Inc(gGovN);
+  if gGovN < gFpsCap then Exit; // judge once per second
+  avg := gGovSum / gGovN;
+  // Down only if the slower clock still leaves plenty of room, two seconds in a row
+  if (gClockLevel > 0) and (avg * SLOWER[gClockLevel] < 0.6 * budget)
+  and (gGovMax * SLOWER[gClockLevel] < 0.9 * budget) then
+    Inc(gGovCalm)
   else
-    vr_set_clocks(444, 222);
+    gGovCalm := 0;
+  gGovSum := 0;
+  gGovMax := 0;
+  gGovN := 0;
+  if gGovCalm >= 2 then
+    SetClockLevel(gClockLevel - 1);
 end;
 
 // Menus render at 1270x720 scaled down, the game map at the native 960x544 (like the Android host,
 // which uses a smaller minimum size in game)
+function StatsPageVisible: Boolean;
+begin
+  Result := (gGameApp <> nil) and (gGame <> nil) and (gGame.GamePlayInterface <> nil)
+    and (gGameApp.ActiveInterface = gGame.GamePlayInterface)
+    and gGame.GamePlayInterface.IsFullScreenPageVisible;
+end;
+
 procedure UpdateScreenMode;
 var
-  ig: Boolean;
+  ig, st: Boolean;
   w, h: Integer;
 begin
   ig := kam_in_game <> 0;
-  if ig = gInGame then Exit;
+  st := not ig and StatsPageVisible;
+  if (ig = gInGame) and (st = gStatsPage) then Exit;
   gInGame := ig;
+  gStatsPage := st;
   if ig then begin w := GAME_W; h := GAME_H; end
-        else begin w := VIRT_W; h := VIRT_H; end;
+  else if st then begin w := STATS_W; h := STATS_H; end
+  else begin w := VIRT_W; h := VIRT_H; end;
   gCursorX := gCursorX * w / gVirtW;
   gCursorY := gCursorY * h / gVirtH;
   gVirtW := w;
@@ -601,23 +710,25 @@ end;
 procedure LoadConfig;
 var
   sl: TStringList;
-  cpu, gpu: Integer;
+  cpu: Integer;
 begin
   sl := TStringList.Create;
   try
     if FileExists(DATA_DIR + CONFIG_FILE) then
       sl.LoadFromFile(DATA_DIR + CONFIG_FILE);
-    // Version 2: full clocks in game by default (rendering is CPU bound; battles need it)
-    if sl.Values['version'] <> '2' then
+    // Version 3: clocks follow the load (power=auto)
+    if sl.Values['version'] <> '3' then
     begin
       sl.Clear;
       sl.Add('# KaM Remake Vita settings (edit with VitaShell, restart the game)');
-      sl.Add('version=2');
+      sl.Add('version=3');
       sl.Add('# fps: 30 = saves battery, 60 = smoothest');
       sl.Add('fps=30');
-      sl.Add('# cpu: 333 or 444 MHz, gpu: 166 or 222 MHz (lower = longer battery life)');
+      sl.Add('# power: auto = CPU / GPU clocks follow the load (longest battery life),');
+      sl.Add('#        max = always the top clock below');
+      sl.Add('power=auto');
+      sl.Add('# top CPU clock: 444 (GPU 222) or 333 (GPU 166)');
       sl.Add('cpu=444');
-      sl.Add('gpu=222');
       try
         sl.SaveToFile(DATA_DIR + CONFIG_FILE);
       except
@@ -627,22 +738,21 @@ begin
     if gFpsCap < 20 then gFpsCap := 20;
     if gFpsCap > 60 then gFpsCap := 60;
     cpu := StrToIntDef(sl.Values['cpu'], 444);
-    gpu := StrToIntDef(sl.Values['gpu'], 222);
-    if cpu >= 444 then cpu := 444 else cpu := 333;
-    if gpu >= 222 then gpu := 222 else gpu := 166;
+    if cpu >= 444 then gMaxLevel := 2 else gMaxLevel := 1;
+    gAutoPower := not SameText(Trim(sl.Values['power']), 'max');
   finally
     sl.Free;
   end;
-  gCpu := cpu;
-  gGpu := gpu;
-  ApplyClocks;
-  LogLine(Format('[kam] config: fps %d, cpu %d, gpu %d in game (444 / 222 in menus and loading)', [gFpsCap, cpu, gpu]));
+  SetClockLevel(gMaxLevel); // boot and the first frames load: full speed
+  LogLine(Format('[kam] config: fps %d, power %s, top clock %d MHz',
+    [gFpsCap, IfThen(gAutoPower, 'auto', 'max'), IfThen(gMaxLevel = 2, 444, 333)]));
 end;
 
 procedure VitaMainRun;
 var
   input: TVrInput;
-  frames: Cardinal;
+  frames, idle: Cardinal;
+  cap: Integer;
   t0, t1, t2, tStart, tEngine, tSwap, tSlowest: Int64;
   draws, merged: LongWord;
 begin
@@ -671,6 +781,7 @@ begin
   FillChar(gPrev, SizeOf(gPrev), 0);
   gPrev.LX := 128; gPrev.LY := 128; gPrev.RX := 128; gPrev.RY := 128;
   frames := 0;
+  idle := 0;
   gCursorX := VIRT_W / 2;
   gCursorY := VIRT_H / 2;
   tStart := vr_time_us;
@@ -684,6 +795,11 @@ begin
     ApplyTapScript(frames, input);
     HandleTouch(input);
     HandleButtons(input);
+    if (input.Buttons <> 0) or (input.Touches > 0) or (input.BackTouches > 0)
+    or (Axis(input.LX) <> 0) or (Axis(input.LY) <> 0) or (Axis(input.RX) <> 0) or (Axis(input.RY) <> 0) then
+      idle := 0
+    else
+      Inc(idle);
     gPrev := input;
     kam_frame;
     if gCursorShown then
@@ -695,9 +811,16 @@ begin
     vr_gl_swap;
     t2 := vr_time_us;
     UpdateScreenMode;
-    // Frame cap: sleep the rest of the frame (below 60 fps vsync alone would not idle the CPU)
-    if gFpsCap < 60 then
-      vr_sleep_us(1000000 div gFpsCap - (vr_time_us - t0) - 1000);
+    GovernClocks(t2 - t0);
+    Inc(gLevelFrames[gClockLevel]);
+    // Frame cap: sleep the rest of the frame (below 60 fps vsync alone would not idle the CPU).
+    // Nothing moves on a menu or a paused game: after 2 s without input draw only 15 frames a second.
+    cap := gFpsCap;
+    if (idle > 2 * gFpsCap) and (not gInGame or ((gGame <> nil) and gGame.IsPaused))
+    and (gRes <> nil) and gRes.Sprites.GameResLoadCompleted then // menus also finish loading sprites
+      cap := Min(cap, 15);
+    if cap < 60 then
+      vr_sleep_us(1000000 div cap - (vr_time_us - t0) - 1000);
 
     Inc(tEngine, t1 - t0);
     Inc(tSwap, t2 - t1);
@@ -718,7 +841,13 @@ begin
       tSlowest := 0;
     end;
     if frames mod 1200 = 0 then
+    begin
       vr_gl_mem_report;
+      // Share of frames at 222 / 333 / 444 MHz since the last report
+      LogLine(Format('[kam] clocks: 222 %d%%, 333 %d%%, 444 %d%%',
+        [gLevelFrames[0] * 100 div 1200, gLevelFrames[1] * 100 div 1200, gLevelFrames[2] * 100 div 1200]));
+      FillChar(gLevelFrames, SizeOf(gLevelFrames), 0);
+    end;
     if frames mod 600 = 0 then
       vr_batch_report;
   end;

@@ -222,3 +222,19 @@ Goal: every KaM unit compiles with `ppcrossarm`, and the linked ELF boots to the
 - README: controls with drawn PlayStation-style button glyphs (`docs/img/buttons/make_buttons.py`).
 - Verified in Vita3K: splash and bar, music thread shares the context, pause text, no scroll while R held.
   Not yet tested on the real Vita.
+
+## Round 7 (2026-12-14)
+- Real-Vita log of round 6 (read over USB: VitaShell USB mode mounts ux0 as D:): boot to menu 5.5 s, in game
+  14.5 ms per frame at 444 MHz (ticks 1.3, render 12.4), Units sprites 2.2 s load + 3.6 s MakeGFX on a worker
+  + 1.4 s texture upload; first map start waited for them.
+- Mission results cut off: `TKMGamePlayInterface.Resize` centred `Panel_Stats` with its old height (page ended
+  96 px low after a game-to-menu resize). Fixed the order; the host also uses 1355x768 for these pages.
+- Order (R / Circle) held: the cursor stays within `DIR_CURSOR_CIRCLE_RAD` of the target, like the PC game
+  restricts the mouse, so a held stick only turns the facing arrow; it springs back on release.
+- Power governor (`GovernClocks`): levels 222/111, 333/166, 444/222 MHz (CPU/GPU, bus and crossbar follow);
+  up at once when a frame takes > 85 % of its budget, down after 2 s with room to spare, top level for 3 s on
+  loading (engine callbacks `vr_clock_boost`, or a frame > 3 budgets). Idle menus / paused game: 15 fps after
+  2 s without input. kam.log prints the share of frames per clock. vita.cfg version 3: `power=auto|max`, `cpu`.
+- Game sprites start loading inside `TKMGameApp.Create` (right after the menu resources), not after the main
+  menu is built.
+- Options: resolution, VSync and video blocks hidden on the Vita (fixed screen, no video player).

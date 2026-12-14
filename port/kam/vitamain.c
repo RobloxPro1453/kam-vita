@@ -899,6 +899,39 @@ void vr_set_clocks(int cpu, int gpu)
     sceClibPrintf("[gl] clocks: cpu %d, gpu %d MHz\n", scePowerGetArmClockFrequency(), scePowerGetGpuClockFrequency());
 }
 
+/* Clock levels for the power governor (km_vitamain.pas): CPU / bus / GPU / GPU crossbar MHz */
+static const int CLK_CPU[3] = {222, 333, 444}, CLK_BUS[3] = {111, 166, 222},
+                 CLK_GPU[3] = {111, 166, 222}, CLK_XBAR[3] = {111, 111, 166};
+static int g_clk_level = -1;
+static volatile int g_clk_boost;
+
+void vr_clock_level(int l)
+{
+    if (l < 0) l = 0;
+    if (l > 2) l = 2;
+    if (l == g_clk_level)
+        return;
+    g_clk_level = l;
+    scePowerSetArmClockFrequency(CLK_CPU[l]);
+    scePowerSetBusClockFrequency(CLK_BUS[l]);
+    scePowerSetGpuClockFrequency(CLK_GPU[l]);
+    scePowerSetGpuXbarClockFrequency(CLK_XBAR[l]);
+}
+
+/* Loading started (engine callback): full clocks now, the governor holds them a while */
+void vr_clock_boost(void)
+{
+    vr_clock_level(2);
+    g_clk_boost = 1;
+}
+
+int vr_clock_take_boost(void)
+{
+    int b = g_clk_boost;
+    g_clk_boost = 0;
+    return b;
+}
+
 /* Sleeps (lets the CPU idle: saves battery when the frame rate is capped). */
 void vr_sleep_us(int us)
 {
@@ -1139,8 +1172,10 @@ void vr_splash_begin(int total)
 /* Engine loading callback: advance the bar, redraw at most every 40 ms */
 void vr_splash_step(void)
 {
-    if (!g_splash_on)
+    if (!g_splash_on) {
+        vr_clock_boost(); /* map / save loading after boot */
         return;
+    }
     g_splash_steps++;
     if (sceKernelGetProcessTimeWide() - g_splash_last >= 40000)
         splash_draw();

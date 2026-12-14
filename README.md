@@ -31,7 +31,9 @@ native ARM code with Free Pascal, drawn with vitaGL, and wrapped in controls mad
 ## Features
 
 - **Native speed**: ARM build at up to 444 MHz, batched OpenGL drawing, C zlib for loading and saving,
-  saves written on a background thread (no autosave hitch).
+  saves written on a background thread (no autosave hitch), game sprites loaded on the spare cores
+  while the menu starts.
+- **Battery friendly**: CPU / GPU clocks follow the load, idle screens draw fewer frames.
 - **Made for the Vita**: boot screen with progress, Vita button names in the game's hints,
   game cursor driven by the right stick or the rear touch pad, D-pad walks through menu buttons.
 - **Full game**: single player maps, campaigns, tutorials, music and sound effects, every language of KaM Remake.
@@ -58,7 +60,7 @@ You need a hacked Vita or PS TV (HENkaku / h-encore / Ensō), VitaShell, and **y
 | <img src="docs/img/buttons/l.svg" height="24" alt="L"> + <img src="docs/img/buttons/lstick.svg" height="24" alt="Left stick"> | Zoom (hold L, push up = closer) |
 | <img src="docs/img/buttons/rstick.svg" height="24" alt="Right stick"> | Move the cursor (house and road previews follow it) |
 | <img src="docs/img/buttons/cross.svg" height="24" alt="Cross"> | Select, build, press buttons (left click) |
-| <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Order: walk, attack (right click). Hold R and turn the right stick to choose the facing |
+| <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Order: walk, attack (right click). Hold R and push the right stick to choose the facing |
 | <img src="docs/img/buttons/circle.svg" height="24" alt="Circle"> | Quick order (right click) |
 | <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> | Jump between the side panel buttons |
 | <img src="docs/img/buttons/triangle.svg" height="24" alt="Triangle"> | Go to the last alert |
@@ -67,7 +69,8 @@ You need a hacked Vita or PS TV (HENkaku / h-encore / Ensō), VitaShell, and **y
 | <img src="docs/img/buttons/touch.svg" height="24" alt="Touch screen"> | Tap = click, long press or two-finger tap = order, drag = scroll, pinch = zoom |
 | <img src="docs/img/buttons/rear.svg" height="24" alt="Rear touch pad"> | Slide to move the cursor, like a laptop touch pad |
 
-While an order is held the map stays still, so the facing arrow stays on its target.
+While an order is held the map stays still and the cursor stays on the target (the stick only turns
+the facing arrow); on release the cursor returns to the target.
 
 ### Menus
 
@@ -84,10 +87,13 @@ While an order is held the map stays still, so the facing arrow stays on its tar
 `ux0:data/kamremake/vita.cfg` is created on first start. Edit it with VitaShell and restart the game.
 
 ```ini
-fps=30    # 20..60, lower = longer battery life
-cpu=444   # 333 or 444 MHz in game (menus and loading always use 444)
-gpu=222   # 166 or 222 MHz
+fps=30       # 20..60, lower = longer battery life
+power=auto   # auto = clocks follow the load, max = always the top clock
+cpu=444      # top clock: 444 (GPU 222) or 333 (GPU 166)
 ```
+
+With `power=auto` the game picks the lowest CPU / GPU clock (222, 333 or 444 MHz) that keeps the frame
+rate, jumps to full speed while loading, and draws idle menus and a paused game at 15 frames a second.
 
 ## Build from source
 

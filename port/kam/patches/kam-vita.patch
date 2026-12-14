@@ -1,8 +1,20 @@
 diff --git a/src/KM_GameApp.pas b/src/KM_GameApp.pas
-index 903e719..9f968cc 100644
+index 903e719..c7cdaf2 100644
 --- a/src/KM_GameApp.pas
 +++ b/src/KM_GameApp.pas
-@@ -346,7 +346,9 @@ begin
+@@ -212,6 +212,11 @@ begin
+ 
+   gRes := TKMResource.Create(aOnLoadingStep, aOnLoadingText);
+   gRes.LoadMainResources(gGameSettings.Locale, gGameSettings.GFX.LoadFullFonts);
++  {$IFDEF VITA}
++  // Start loading the game sprites on the worker cores now, while the menu is built
++  // (the host no longer does it after construction): a map can start seconds sooner
++  PreloadGameResources;
++  {$ENDIF}
+ 
+   {$IFDEF USE_MAD_EXCEPT}gExceptions.LoadTranslation;{$ENDIF}
+ 
+@@ -346,7 +351,9 @@ begin
    //Force reload game resources, if they during loading process,
    //as that could cause an error in the loading thread
    //(did not figure it out why. Its easier just to reload game resources in that rare case)
@@ -13,8 +25,22 @@ index 903e719..9f968cc 100644
    if gGameSettings.AsyncGameResLoader and not gRes.Sprites.GameResLoadCompleted then
      gRes.LoadGameResources(gGameSettings.GFX.AlphaShadows, True);
    {$ENDIF}
+@@ -520,8 +527,13 @@ begin
+ end;
+ 
+ 
++{$IFDEF VITA}
++procedure vr_clock_boost; cdecl; external;
++{$ENDIF}
++
+ procedure TKMGameApp.GameLoadingStep(const aText: UnicodeString);
+ begin
++  {$IFDEF VITA}vr_clock_boost;{$ENDIF} // loading a map is CPU bound: full clocks
+   fMainMenuInterface.AppendLoadingText(aText);
+   Render;
+ end;
 diff --git a/src/KM_MainAndroid.inc b/src/KM_MainAndroid.inc
-index 396d4cd..285f8bd 100644
+index 396d4cd..8b9e7ff 100644
 --- a/src/KM_MainAndroid.inc
 +++ b/src/KM_MainAndroid.inc
 @@ -165,15 +165,21 @@ begin
@@ -82,6 +108,16 @@ index 396d4cd..285f8bd 100644
 +  {$IFDEF VITA}vr_prof_add(1, vr_time_us - t0);{$ENDIF}
  end;
  
+ 
+@@ -382,7 +398,9 @@ begin
+   gGameApp.AfterConstruction(aReturnToOptions);
+ 
+   //Preload game resources while in menu to make 1st game start faster
++  {$IFNDEF VITA} // the Vita starts it inside TKMGameApp.Create, earlier
+   gGameApp.PreloadGameResources;
++  {$ENDIF}
+ 
+   gLog.AddTime('Render area: %dx%d', [fFormMain.RenderArea.Width, fFormMain.RenderArea.Height]);
  
 diff --git a/src/common/KM_CommonClasses.pas b/src/common/KM_CommonClasses.pas
 index 5d7b2aa..76718dc 100644
@@ -524,10 +560,21 @@ index 3654e1f..38de8bf 100644
  end;
  
 diff --git a/src/gui/KM_InterfaceGamePlay.pas b/src/gui/KM_InterfaceGamePlay.pas
-index 133af89..57e7178 100644
+index 133af89..96c5c74 100644
 --- a/src/gui/KM_InterfaceGamePlay.pas
 +++ b/src/gui/KM_InterfaceGamePlay.pas
-@@ -1086,7 +1086,7 @@ begin
+@@ -999,8 +999,9 @@ begin
+   showSwords := (Panel_Main.Height >= PANEL_MIN_HEIGHT);
+   Sidebar_Middle.Visible := showSwords;
+ 
+-  Panel_Stats.Top := (Panel_Main.Height - Panel_Stats.Height) div 2;
++  // Height first: centering with the old height put the page off screen after a resize
+   Panel_Stats.Height := Min(Panel_Main.Height, MENU_DESIGN_Y);
++  Panel_Stats.Top := (Panel_Main.Height - Panel_Stats.Height) div 2;
+ 
+   Panel_Stats_Background.Left := -Panel_Stats.Left;
+   Panel_Stats_Background.Top := -Panel_Stats.Top;
+@@ -1086,7 +1087,7 @@ begin
    Label_Pause1 := TKMLabel.Create(Panel_Pause, (Panel_Main.Width div 2), (Panel_Main.Height div 2),
      gResTexts[TX_POPUP_PAUSE], fntAntiqua, taCenter);
    Label_Pause2 := TKMLabel.Create(Panel_Pause, (Panel_Main.Width div 2), (Panel_Main.Height div 2) + 20,
@@ -537,10 +584,46 @@ index 133af89..57e7178 100644
    Image_Pause.ImageCenter;
    Label_Pause1.AnchorsCenter;
 diff --git a/src/gui/pages_common/KM_GUICommonOptions.pas b/src/gui/pages_common/KM_GUICommonOptions.pas
-index 8bf8f90..b4fce37 100644
+index 8bf8f90..33503ff 100644
 --- a/src/gui/pages_common/KM_GUICommonOptions.pas
 +++ b/src/gui/pages_common/KM_GUICommonOptions.pas
-@@ -402,6 +402,9 @@ begin
+@@ -278,6 +278,11 @@ begin
+ 
+     Button_ResApply := TKMButton.Create(Panel_Res, 10, 125, 260, 30, gResTexts[TX_MENU_OPTIONS_APPLY], bsMenu);
+     Button_ResApply.OnClick := ApplyResolution;
++  {$IFDEF VITA}
++  // Fixed screen: no resolution / fullscreen choice, and no gap where it was
++  Panel_Res.Hide;
++  aTopBlock := Panel_Res.Top;
++  {$ENDIF}
+ end;
+ 
+ 
+@@ -309,6 +314,12 @@ begin
+       CheckBox_ShadowQuality := TKMCheckBox.Create(Panel_GFX, 10, 90, 260, 20, gResTexts[TX_MENU_OPTIONS_SHADOW_QUALITY], fntMetal);
+       CheckBox_ShadowQuality.OnClick := Change;
+       Inc(top, 40);
++      {$IFDEF VITA}
++      // The Vita always syncs to the display
++      CheckBox_VSync.Hide;
++      CheckBox_ShadowQuality.Top := 70;
++      Dec(top, 20);
++      {$ENDIF}
+     end;
+ 
+     TrackBar_Brightness := TKMTrackBar.Create(Panel_GFX, 10, top, 256, OPT_SLIDER_MIN,OPT_SLIDER_MAX);
+@@ -359,6 +370,10 @@ begin
+   {$IF NOT DEFINED(VIDEOS) AND NOT DEFINED(ANDROID)} // Android plays videos through the host player
+   Panel_Video.Hide; //Hide panel when no videos defined
+   {$IFEND}
++  {$IFDEF VITA}
++  Panel_Video.Hide; // no video player on the Vita
++  aTopBlock := Panel_Video.Top;
++  {$ENDIF}
+ 
+ end;
+ 
+@@ -402,6 +417,9 @@ begin
      Button_OptionsKeys := TKMButton.Create(Panel_Ctrl, 10, 77, 260, 30, gResTexts[TX_MENU_OPTIONS_KEYBIND], bsMenu);
      Button_OptionsKeys.Anchors := [anLeft];
      Button_OptionsKeys.OnClick := KeysClick;
