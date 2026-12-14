@@ -123,7 +123,10 @@ Goal: every KaM unit compiles with `ppcrossarm`, and the linked ELF boots to the
    `scripts/fetch-deps.sh` (pinned sources + patches into `ref/`), `port/kam/build.sh` (Linux build.ps1).
    First CI run: FPC built OK, failed at fetch-deps (pascalscript-vita.patch was relative to the pristine file;
    regenerated on top of the aarch64 patch, commit 5c1ad2e). Second run: FPC built + cached, sources OK,
-   **`Build VPK` (port/kam/build.sh) failed**. Next: read its log (logs need a signed-in browser) and fix Linux-only issues (file name case, paths).
+   `Build VPK` failed: Linux is case sensitive (`uses unix` vs `Unix.pas`); all our unit files are now
+   lowercase. **CI is green since commit e042127** (VPK as build artifact; a `v*` tag makes a release).
+   CI errors show up as an annotation (public API `check-runs/<job>/annotations`; logs need sign-in).
+   The unauthenticated GitHub API allows 60 requests per hour: do not poll it in a loop. Old note: read its log (logs need a signed-in browser) and fix Linux-only issues (file name case, paths).
    LiveArea art in `port/kam/sce_sys` (made by `make_images.py`), packed by both build scripts.
    README screenshots in `github/docs/img` (Vita3K, `snap.ps1` + `dbg_input.txt`).
 
