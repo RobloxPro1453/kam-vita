@@ -56,14 +56,13 @@ You need a hacked Vita or PS TV (HENkaku / h-encore / Ensō), VitaShell, and **y
 
 | Button | Action |
 | :---: | --- |
-| <img src="docs/img/buttons/lstick.svg" height="24" alt="Left stick"> | Scroll the map |
-| <img src="docs/img/buttons/l.svg" height="24" alt="L"> + <img src="docs/img/buttons/lstick.svg" height="24" alt="Left stick"> | Zoom (hold L, push up = closer) |
+| <img src="docs/img/buttons/lstick.svg" height="24" alt="Left stick"> | Scroll the map (zoom: pinch on the rear pad or the screen) |
 | <img src="docs/img/buttons/rstick.svg" height="24" alt="Right stick"> | Move the cursor (house and road previews follow it) |
 | <img src="docs/img/buttons/cross.svg" height="24" alt="Cross"> | Select, build, press buttons (left click) |
-| <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Order: walk, attack (right click). Hold R and push the right stick to choose the facing |
-| <img src="docs/img/buttons/circle.svg" height="24" alt="Circle"> | Cancel: leave build mode, close the open panel |
+| <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Order: walk, attack (right click). Hold R and push the right stick to choose the facing. In build mode R places: hold R and steer for long roads |
+| <img src="docs/img/buttons/circle.svg" height="24" alt="Circle"> | Cancel: leave build mode, let go of the selected house or troop, close the open panel |
 | <img src="docs/img/buttons/square.svg" height="24" alt="Square"> | Build menu (side panel) |
-| <img src="docs/img/buttons/l.svg" height="24" alt="L"> (hold) | Build wheel: point the right stick at a house, release L. L + D-pad: road, field, vineyard, erase. Then R places (hold R and steer for long roads) |
+| <img src="docs/img/buttons/l.svg" height="24" alt="L"> (hold) | Build wheel. Right stick points at a house, D-pad picks road / field / vineyard / erase, R turns the page (basics, food, industry, military). Release L to take it |
 | <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> | Walk through the side panel buttons (<img src="docs/img/buttons/cross.svg" height="16" alt="Cross"> presses) |
 | <img src="docs/img/buttons/triangle.svg" height="24" alt="Triangle"> | Go to the last alert |
 | <img src="docs/img/buttons/start.svg" height="24" alt="Start"> | Tap: side panel on / off. Hold: game menu |
@@ -72,6 +71,8 @@ You need a hacked Vita or PS TV (HENkaku / h-encore / Ensō), VitaShell, and **y
 | <img src="docs/img/buttons/rear.svg" height="24" alt="Rear touch pad"> | Slide one finger = drag the map, pinch = zoom, two-finger tap = side panel on / off |
 
 The map fills the screen. The side panel slides in and out with Start (D-pad and Square open it too).
+Selecting a house brings its page in; Circle lets go of the house and the panel leaves again.
+Houses keep their place on the build wheel; the ones the map has not unlocked yet are shaded.
 The main menu starts with **Continue**: your newest save in one press. Touch, the stick cursor and the
 D-pad each keep their own place: a tap does not move the stick cursor. While an order is held the map
 stays still and the cursor stays on the target; on release it returns there.

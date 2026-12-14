@@ -17,7 +17,7 @@ uses
   KM_GameApp, KM_InterfaceGame, KM_Viewport, KM_ResKeys, KM_ResTypes,
   KM_System, KM_Resource, KM_ResSprites, KM_Controls, KM_Game, KM_InterfaceGamePlay,
   KM_ControlsList, KM_ControlsTrackBar, KM_Cursor, KM_RenderUI, KM_ResFonts, KM_ResSound, KM_Sound,
-  KM_GameSettings, KM_ResTexts, KM_HandsCollection, KM_GUIGameBuild, KM_ControlsBase, LCLType;
+  KM_GameSettings, KM_ResTexts, KM_HandsCollection, KM_ControlsBase, KM_GameParams, KM_ResWares, KM_ResHouses, LCLType;
 
 const
   // Menus: virtual screen 720 px high (menus need at least 1024x720), same aspect as the 960x544 display.
@@ -79,7 +79,6 @@ const
   STICK_DEAD = 32;       // analog stick dead zone (center is 128)
   SPLASH_STEPS = 9;    // engine loading steps during kam_init (the log prints the real count)
   SCROLL_SPEED = 10;     // map scroll, virtual pixels per frame at full stick
-  ZOOM_STEP = 1.02;      // zoom factor per frame while L/R is held
   MOUSE_LEFT = 0; MOUSE_RIGHT = 1;
 
 var
@@ -121,20 +120,24 @@ var
   gRearX0, gRearY0, gRearD0, gRearDist, gRearWheel: Single;
   gRearT0: Int64;
 
-  // Auto-hiding side panel in game
+  // Side panel in game (Start toggles it)
   gSlide: Single;           // 0 = shown, 224 = off the left edge
   gSlideDirty: Boolean;
-  gSidebarPinned: Boolean;
-  gSidebarShowAt: Int64;
-  gLastSel: Pointer;
+  gSidebarPinned: Boolean;  // wanted on screen
+  gSidebarAuto: Boolean;    // opened by itself for a selected house: closes again with the selection
+  gHouseSel: Boolean;       // a house page was showing last frame
+  gLastGp: Pointer;         // the gameplay interface the slide was applied to (a load makes a new one)
 
-  // Build wheel
+  // Build wheel (hold L)
   gWheel: Boolean;
-  gWheelSel, gWheelLastSel: Integer;
-  gWheelItems: array of Integer;   // VitaButton indexes on the ring
-  gLDownAt: Int64;
-  gLZoom: Boolean;
+  gWheelT: Single;          // seconds open (fade in)
+  gWheelPage: Integer;
+  gWheelSel, gWheelLastSel: Integer; // -1 none, 0..3 tools, WHEEL_HOUSE + slot = house on the page
+  gWheelFlick: Integer;     // left stick page flick latch
+  gWheelAim: Single;        // right stick angle (0 = up, clockwise) while gWheelAiming
+  gWheelAiming: Boolean;
   gRBuild: Boolean;  // R went down in build mode: it is the left button (place, drag roads)
+  gCurDown: array [MOUSE_LEFT..MOUSE_RIGHT] of LongWord; // Vita button holding each mouse button down
 
   // ux0:data/kamremake/vita.cfg
   gFpsCap: Integer;     // frame rate limit (30 saves battery, 60 = smoothest)
@@ -285,17 +288,36 @@ begin
 end;
 
 // Mouse button at the stick cursor (switches the engine mouse back to it)
+// A mouse button is only released by the Vita button that pressed it: a button let go while
+// the wheel had the input never sends a stray release (a release places houses in build mode)
 procedure CursorButton(const aIn: TVrInput; aBtn: LongWord; aMouse: Integer);
 begin
-  if Pressed(aIn, aBtn) then
+  if Pressed(aIn, aBtn) and (gCurDown[aMouse] = 0) then
   begin
     gMode := imStick;
     gCursorIdle := 0;
     SendMouse(TOUCH_DOWN, aMouse, gCursorX, gCursorY);
+    gCurDown[aMouse] := aBtn;
   end
   else
-  if (aIn.Buttons and aBtn = 0) and (gPrev.Buttons and aBtn <> 0) then
+  if (gCurDown[aMouse] = aBtn) and (aIn.Buttons and aBtn = 0) then
+  begin
     SendMouse(TOUCH_UP, aMouse, gCursorX, gCursorY);
+    gCurDown[aMouse] := 0;
+  end;
+end;
+
+// Lets go of held mouse buttons where the cursor is (the wheel takes over the input)
+procedure ReleaseCursorButtons;
+var
+  M: Integer;
+begin
+  for M := MOUSE_LEFT to MOUSE_RIGHT do
+    if gCurDown[M] <> 0 then
+    begin
+      SendMouse(TOUCH_UP, M, gCursorX, gCursorY);
+      gCurDown[M] := 0;
+    end;
 end;
 
 // ---- Focus navigation ----
@@ -439,6 +461,23 @@ begin
     gGame.GamePlayInterface.SetSidebarSlide(0);
   end;
   gSidebarPinned := True;
+  gSidebarAuto := False; // the player is using it: it stays
+end;
+
+// Start / rear two-finger tap. Closing hands the D-pad focus back to the world cursor, so the
+// focus ring never sits on a panel that slid off screen.
+procedure SetSidebar(aOpen: Boolean);
+begin
+  gSidebarPinned := aOpen;
+  gSidebarAuto := False;
+  if not aOpen and (gMode = imFocus) then
+  begin
+    gMode := imStick;
+    if gFocusDown then
+      SendMouse(TOUCH_UP, MOUSE_LEFT, gFocusX, gFocusY);
+    gFocusDown := False;
+    SendMouse(TOUCH_MOVE, MOUSE_LEFT, gCursorX, gCursorY);
+  end;
 end;
 
 // aDX, aDY: direction (-1, 0, 1); (0, 0) = nearest to the last focus
@@ -680,10 +719,7 @@ begin
   begin
     // Two-finger tap: pin / unpin the side panel
     if (gRear = rsTwo) and (vr_time_us - gRearT0 < TAP_US) and (vp <> nil) then
-    begin
-      gSidebarPinned := not gSidebarPinned;
-      gSidebarShowAt := 0;
-    end;
+      SetSidebar(not gSidebarPinned);
     gRear := rsIdle;
     Exit;
   end;
@@ -830,23 +866,38 @@ begin
   end;
 end;
 
-// The PC side panel covers a fifth of the 5" screen: the map is full screen and the panel slides in
-// only when it is used (D-pad / Square focus, a new selection, a touch at the left edge or on the
-// panel, the stick cursor resting on it) and slides out ~1.5 s after the player goes back to the map.
-// A two-finger tap on the rear pad pins it.
+// The PC side panel covers a fifth of the 5" screen: the map is full screen and the panel is a
+// toggle (owner's call, round 9): Start tap or a rear two-finger tap opens / closes it, D-pad and
+// Square open it. The one thing that opens it by itself is selecting a house (its page is the only
+// way to run it); a panel opened that way leaves again when the house is deselected.
 procedure UpdateSidebar(const aIn: TVrInput; aDt: Single);
 const
   SIDEBAR_W = 224;
 var
   gp: TKMGamePlayInterface;
-  want: Boolean;
+  want, house: Boolean;
   target, old: Integer;
 begin
   if not gInGame or (gGame = nil) or (gGame.GamePlayInterface = nil)
   or (gGameApp.ActiveInterface <> gGame.GamePlayInterface) then Exit;
   gp := gGame.GamePlayInterface;
-  // Owner's call (round 9): the panel is a toggle, it never hides by itself.
-  // Start (tap) or a rear two-finger tap opens / closes it; D-pad and Square open it.
+  // Loading a save or restarting builds a new interface with the panel at its PC place
+  if Pointer(gp) <> gLastGp then
+  begin
+    gLastGp := gp;
+    gSlideDirty := True;
+    gHouseSel := False;
+  end;
+  house := gp.VitaSelectedHouse;
+  if house and not gHouseSel and not gSidebarPinned then
+  begin
+    gSidebarPinned := True;
+    gSidebarAuto := True;
+  end
+  else
+  if not house and gHouseSel and gSidebarAuto then
+    SetSidebar(False);
+  gHouseSel := house;
   want := gSidebarPinned;
   target := IfThen(want, 0, SIDEBAR_W);
   old := Round(gSlide);
@@ -861,153 +912,167 @@ begin
   end;
 end;
 
-// ---- Build wheel: hold L and push the right stick (houses on a ring), or L + D-pad for the tools
-// (up road, left field, right vineyard, down erase). Release L to pick; the house then follows the
-// stick cursor for placement. No side panel needed. ----
+// ---- Build wheel ----
+// Hold L: the wheel opens at once (L has no other job in game, zoom is the pinch on the rear pad or
+// the screen). Right stick points at a house, the D-pad picks a tool (up road, left field, right
+// vineyard, down erase), R or a left stick flick turns the page. Release L to take it; the house
+// then follows the stick cursor and R or Cross places it (hold R and steer for long roads).
+// Houses sit in four fixed pages of seven, so a house is always in the same place (muscle memory);
+// houses this map has not unlocked yet are drawn dim and can't be taken.
+const
+  WHEEL_PAGES = 4;
+  WHEEL_SLOTS = 7;
+  WHEEL_HOUSE = 100;
+  WHEEL_HOUSES: array [0..WHEEL_PAGES - 1, 0..WHEEL_SLOTS - 1] of TKMHouseType = (
+    (htStore, htSchool, htInn, htWoodcutters, htQuarry, htSawmill, htMarket),
+    (htFarm, htMill, htBakery, htSwine, htButchers, htVineyard, htFishermans),
+    (htCoalMine, htIronMine, htGoldMine, htMetallurgists, htIronSmithy, htWeaponSmithy, htArmorSmithy),
+    (htBarracks, htTownHall, htWatchTower, htWeaponWorkshop, htArmorWorkshop, htTannery, htStables));
+  TOOL_ICON: array [0..3] of Word = (335, 337, 336, 340); // road, field, vineyard, erase (GUI.rx)
 
-function BuildGui: TKMGUIGameBuild;
+function GamePlay: TKMGamePlayInterface;
 begin
   Result := nil;
   if gInGame and (gGame <> nil) and (gGame.GamePlayInterface <> nil)
   and (gGameApp.ActiveInterface = gGame.GamePlayInterface) then
-    Result := gGame.GamePlayInterface.VitaBuild;
+    Result := gGame.GamePlayInterface;
 end;
 
-function HandleWheel(const aIn: TVrInput): Boolean;
+function HouseUnlocked(aHouse: TKMHouseType): Boolean;
+begin
+  Result := (gMySpectator <> nil) and (gMySpectator.Hand <> nil)
+            and gMySpectator.Hand.Locks.HouseCanBuild(aHouse);
+end;
+
+function PageUnlocked(aPage: Integer): Boolean;
 var
-  gui: TKMGUIGameBuild;
-  I, n: Integer;
-  ax, ay, a: Single;
-  lHeld: Boolean;
+  I: Integer;
 begin
   Result := False;
-  gui := BuildGui;
-  lHeld := aIn.Buttons and (BTN_LTRIGGER or BTN_L1) <> 0;
-  if (gui = nil) or (kam_text_input_active <> 0) then
+  for I := 0 to WHEEL_SLOTS - 1 do
+    if HouseUnlocked(WHEEL_HOUSES[aPage, I]) then Exit(True);
+end;
+
+// Next page in direction aDir; aUnlocked: only pages with something to build (the page itself if none has).
+// Turning pages by hand visits every page (a locked one shows what comes later); opening skips them.
+function StepPage(aPage, aDir: Integer; aUnlocked: Boolean): Integer;
+var
+  I: Integer;
+begin
+  for I := 1 to WHEEL_PAGES do
+  begin
+    Result := (aPage + aDir * I + WHEEL_PAGES * 2) mod WHEEL_PAGES;
+    if not aUnlocked or PageUnlocked(Result) then Exit;
+  end;
+  Result := aPage;
+end;
+
+function HandleWheel(const aIn: TVrInput; aDt: Single): Boolean;
+var
+  gp: TKMGamePlayInterface;
+  ax, ay, lx, a: Single;
+  house: TKMHouseType;
+  page: Integer;
+begin
+  Result := False;
+  gp := GamePlay;
+  if (gp = nil) or (kam_text_input_active <> 0) or gGame.IsPaused
+  or (gGameParams = nil) or gGameParams.IsReplayOrSpectate then
   begin
     gWheel := False;
     Exit;
   end;
-  ax := (aIn.RX - 128) / 127;
-  ay := (aIn.RY - 128) / 127;
-
-  // L pressed: remember when; using the left stick with it means zoom, not the wheel
-  if Pressed(aIn, BTN_LTRIGGER or BTN_L1) then
-  begin
-    gLDownAt := vr_time_us;
-    gLZoom := False;
-  end;
-  if lHeld and ((Axis(aIn.LX) <> 0) or (Axis(aIn.LY) <> 0)) and not gWheel then
-    gLZoom := True;
 
   if not gWheel then
   begin
-    // Opens on a short hold of L alone (0.25 s), or at once with the right stick / D-pad
-    if not lHeld or gLZoom then Exit;
-    if not ((vr_time_us - gLDownAt > 250000) or (Hypot(ax, ay) > 0.5)
-    or (aIn.Buttons and (BTN_UP or BTN_DOWN or BTN_LEFT or BTN_RIGHT) <> 0)) then
-      Exit;
-    // Open: the houses this player may build now
+    if not Pressed(aIn, BTN_LTRIGGER or BTN_L1) then Exit;
+    // Open. Whatever the cursor buttons were doing ends here (no road drag running under the wheel)
+    ReleaseCursorButtons;
+    gOrdering := False;
     gWheel := True;
+    gWheelT := 0;
     gWheelSel := -1;
-    SetLength(gWheelItems, 0);
-    for I := 4 to gui.VitaCount - 1 do
-      if gui.VitaButton(I).Enabled and (gui.VitaButton(I).TexID <> 0) then
-      begin
-        SetLength(gWheelItems, Length(gWheelItems) + 1);
-        gWheelItems[High(gWheelItems)] := I;
-      end;
+    gWheelLastSel := -1;
+    gWheelFlick := 0;
+    if not PageUnlocked(gWheelPage) then
+      gWheelPage := StepPage(gWheelPage, 1, True);
   end;
+  Result := True;
+  gWheelT := gWheelT + aDt;
 
-  if not lHeld then
+  // Released: take the pick
+  if aIn.Buttons and (BTN_LTRIGGER or BTN_L1) = 0 then
   begin
     gWheel := False;
+    if gWheelSel >= WHEEL_HOUSE then
+    begin
+      house := WHEEL_HOUSES[gWheelPage, gWheelSel - WHEEL_HOUSE];
+      if HouseUnlocked(house) then
+      begin
+        gp.VitaBuildPick(-1, Byte(house));
+        gSoundPlayer.Play(sfxnButtonClick);
+      end
+      else
+        gSoundPlayer.Play(sfxnError);
+    end
+    else
     if gWheelSel >= 0 then
     begin
-      gui.VitaPress(gWheelSel);
+      gp.VitaBuildPick(gWheelSel, 0);
       gSoundPlayer.Play(sfxnButtonClick);
-      gMode := imStick;
-      SendMouse(TOUCH_MOVE, MOUSE_LEFT, gCursorX, gCursorY);
     end;
-    Exit(True);
+    gMode := imStick;
+    SendMouse(TOUCH_MOVE, MOUSE_LEFT, gCursorX, gCursorY);
+    Exit;
   end;
 
-  // Pick
-  n := Length(gWheelItems);
-  if (n > 0) and (Hypot(ax, ay) > 0.5) then
+  if Pressed(aIn, BTN_CIRCLE) then
+  begin
+    // Cancel: closed until L is pressed again
+    gWheel := False;
+    gWheelSel := -1;
+    Exit;
+  end;
+
+  // Page: R, or a flick of the left stick
+  page := gWheelPage;
+  if Pressed(aIn, BTN_RTRIGGER or BTN_R1) then
+    page := StepPage(page, 1, False);
+  lx := (aIn.LX - 128) / 127;
+  if Abs(lx) < 0.35 then
+    gWheelFlick := 0
+  else
+  if (Abs(lx) > 0.7) and (gWheelFlick = 0) then
+  begin
+    gWheelFlick := Sign(lx);
+    page := StepPage(page, gWheelFlick, False);
+  end;
+  if page <> gWheelPage then
+  begin
+    gWheelPage := page;
+    if gWheelSel >= WHEEL_HOUSE then gWheelSel := -1;
+    gSoundPlayer.Play(sfxnButtonClick, 0.5);
+  end;
+
+  // Right stick: the slot it points at (stays picked when the stick springs back)
+  ax := (aIn.RX - 128) / 127;
+  ay := (aIn.RY - 128) / 127;
+  gWheelAiming := Hypot(ax, ay) > 0.5;
+  if gWheelAiming then
   begin
     a := ArcTan2(ax, -ay); // 0 = up, clockwise
     if a < 0 then a := a + 2 * Pi;
-    gWheelSel := gWheelItems[Round(a / (2 * Pi) * n) mod n];
+    gWheelAim := a;
+    gWheelSel := WHEEL_HOUSE + Round(a / (2 * Pi) * WHEEL_SLOTS) mod WHEEL_SLOTS;
   end;
   if aIn.Buttons and BTN_UP <> 0 then gWheelSel := 0;
   if aIn.Buttons and BTN_LEFT <> 0 then gWheelSel := 1;
   if aIn.Buttons and BTN_RIGHT <> 0 then gWheelSel := 2;
   if aIn.Buttons and BTN_DOWN <> 0 then gWheelSel := 3;
-  if Pressed(aIn, BTN_CIRCLE) then
-  begin
-    gWheelSel := -1;
-    gWheel := False;
-  end;
   if gWheelSel <> gWheelLastSel then
   begin
     if gWheelSel >= 0 then gSoundPlayer.Play(sfxnButtonClick, 0.3);
     gWheelLastSel := gWheelSel;
-  end;
-  Result := True;
-end;
-
-procedure DrawWheel;
-var
-  gui: TKMGUIGameBuild;
-  I, n, idx, x, y, cx, cy, s: Integer;
-  r, a: Single;
-  b: TKMButtonFlat;
-  name: UnicodeString;
-
-  procedure Slot(aIndex, aX, aY: Integer);
-  var
-    bt: TKMButtonFlat;
-    sz: Integer;
-  begin
-    bt := gui.VitaButton(aIndex);
-    sz := IfThen(aIndex = gWheelSel, 52, 42);
-    TKMRenderUI.WriteShape(aX - sz div 2, aY - sz div 2, sz, sz, $E0283038, $FF000000);
-    TKMRenderUI.WritePicture(aX - 17, aY - 17, 34, 34, [], rxGui, bt.TexID);
-    if aIndex = gWheelSel then
-      TKMRenderUI.WriteOutline(aX - sz div 2 - 2, aY - sz div 2 - 2, sz + 4, sz + 4, 3, $FF40C8FF);
-  end;
-
-begin
-  gui := BuildGui;
-  if gui = nil then Exit;
-  cx := gVirtW div 2;
-  cy := gVirtH div 2;
-  r := Min(gVirtW, gVirtH) * 0.38;
-  TKMRenderUI.WriteShape(0, 0, gVirtW, gVirtH, $70000000);
-  TKMRenderUI.WriteCircle(cx, cy, 70, $C0101418);
-  n := Length(gWheelItems);
-  for I := 0 to n - 1 do
-  begin
-    a := I / n * 2 * Pi;
-    x := cx + Round(r * Sin(a));
-    y := cy - Round(r * Cos(a));
-    Slot(gWheelItems[I], x, y);
-  end;
-  // Tools on the D-pad cross
-  s := 44;
-  Slot(0, cx, cy - s);
-  Slot(1, cx - s, cy);
-  Slot(2, cx + s, cy);
-  Slot(3, cx, cy + s);
-  // Name of the pick, above the wheel
-  if gWheelSel >= 0 then
-  begin
-    b := gui.VitaButton(gWheelSel);
-    name := b.Hint;
-    idx := Pos('[', name);
-    if idx > 0 then name := Trim(Copy(name, 1, idx - 1));
-    TKMRenderUI.WriteText(cx - 300, cy - Round(r) - 62, 600, name, fntOutline, taCenter, $FFFFFFFF);
   end;
 end;
 
@@ -1025,10 +1090,11 @@ begin
 end;
 
 // In game:
-//   left stick = scroll the map, L held + left stick up/down = zoom (pinch and rear pinch work too),
+//   left stick = scroll the map (zoom: pinch on the rear pad or the screen),
 //   right stick = world cursor, Cross = select / build, R = order (hold + right stick = facing),
+//   in build mode R places (hold R and steer for roads), L (hold) = build wheel,
 //   Circle = cancel / back, D-pad = focus on the side panel, Square = build menu,
-//   Triangle = last alert, Start = game menu, Select = pause.
+//   Triangle = last alert, Start = side panel (hold: game menu), Select = pause.
 // While an order is held the view stays put, so the direction arrow stays on its target.
 procedure HandleButtons(const aIn: TVrInput; aDt: Single);
 var
@@ -1038,6 +1104,10 @@ var
   ordering: Boolean;
 begin
   vp := GameViewport;
+  // The build wheel owns both sticks, the D-pad, R and Circle while it is open
+  if (vp <> nil) and HandleWheel(aIn, aDt) then
+    Exit;
+
   // R decides at press time what it is: placing (build mode) or an order
   if Pressed(aIn, ORDER_BTNS) then
     gRBuild := (vp <> nil) and (gCursor <> nil) and (gCursor.Mode <> cmNone);
@@ -1046,13 +1116,6 @@ begin
   begin
     dx := Axis(aIn.LX);
     dy := Axis(aIn.LY);
-    if aIn.Buttons and (BTN_LTRIGGER or BTN_L1) <> 0 then
-    begin
-      // Zoom: push up = closer
-      if dy <> 0 then
-        vp.Zoom := vp.Zoom * Power(ZOOM_STEP, -dy * Abs(dy) * 2 * aDt * 30);
-    end
-    else
     if (dx <> 0) or (dy <> 0) then
     begin
       // SCROLL_SPEED screen pixels per frame at 30 fps at full tilt, whatever the zoom
@@ -1062,10 +1125,6 @@ begin
       vp.Position := pos;
     end;
   end;
-
-  // The build wheel owns the right stick, the D-pad and Circle while it is open
-  if (vp <> nil) and HandleWheel(aIn) then
-    Exit;
 
   // In game the world cursor leaves focus mode the moment the right stick moves; in menus the
   // right stick is a free cursor for anything the focus can't reach
@@ -1098,21 +1157,19 @@ begin
       gStartDown := vr_time_us;
       gStartHeld := False;
     end;
-    if (aIn.Buttons and BTN_START <> 0) and not gStartHeld and (vr_time_us - gStartDown > 500000) then
+    if (aIn.Buttons and BTN_START <> 0) and not gStartHeld and (gStartDown <> 0)
+    and (vr_time_us - gStartDown > 500000) then
     begin
       gStartHeld := True;
       ShowSidebarNow;
       PressKey(gResKeys[kfMenuMenu]);
     end;
-    if (aIn.Buttons and BTN_START = 0) and (gPrev.Buttons and BTN_START <> 0) and not gStartHeld then
-    begin
-      gSidebarPinned := not gSidebarPinned;
-      if not gSidebarPinned and (gMode = imFocus) then
-      begin
-        gMode := imStick;
-        SendMouse(TOUCH_MOVE, MOUSE_LEFT, gCursorX, gCursorY);
-      end;
-    end;
+    if (aIn.Buttons and BTN_START = 0) and (gPrev.Buttons and BTN_START <> 0) and not gStartHeld
+    and (gStartDown <> 0) then
+      SetSidebar(not gSidebarPinned);
+    // A press is only acted on by the release that ends it (not one seen while the wheel was open)
+    if aIn.Buttons and BTN_START = 0 then
+      gStartDown := 0;
     if Pressed(aIn, BTN_SQUARE) then
     begin
       // Build menu, focus on its first button (the road)
@@ -1315,6 +1372,269 @@ begin
     Result := aTr;
 end;
 
+// ---- Build wheel drawing: a ring of seven houses (right thumb), the four tools on a D-pad
+// cross at the left (left thumb), the pick with its name and cost in the hub, page tabs above ----
+
+function Fade(aCol: Cardinal; k: Single): Cardinal;
+begin
+  Result := (Cardinal(Round((aCol shr 24) * k)) shl 24) or (aCol and $FFFFFF);
+end;
+
+procedure WheelDisc(cx, cy, r: Single; aCol: Cardinal);
+var
+  pts: TKMPointFArray;
+  I: Integer;
+begin
+  SetLength(pts, 48);
+  for I := 0 to 47 do
+    pts[I] := KMPointF(cx + r * Sin(I / 48 * 2 * Pi), cy - r * Cos(I / 48 * 2 * Pi));
+  TKMRenderUI.WritePolyShape(pts, aCol);
+end;
+
+// Band between radii r1 < r2 from angle a0 to a1 (0 = up, clockwise), as quads (convex pieces)
+procedure WheelBand(cx, cy, r1, r2, a0, a1: Single; aCol: Cardinal);
+var
+  pts: TKMPointFArray;
+  I, n: Integer;
+  t0, t1: Single;
+begin
+  n := Max(1, Ceil(Abs(a1 - a0) / (2 * Pi) * 64));
+  SetLength(pts, 4);
+  for I := 0 to n - 1 do
+  begin
+    t0 := a0 + (a1 - a0) * I / n;
+    t1 := a0 + (a1 - a0) * (I + 1) / n;
+    pts[0] := KMPointF(cx + r1 * Sin(t0), cy - r1 * Cos(t0));
+    pts[1] := KMPointF(cx + r2 * Sin(t0), cy - r2 * Cos(t0));
+    pts[2] := KMPointF(cx + r2 * Sin(t1), cy - r2 * Cos(t1));
+    pts[3] := KMPointF(cx + r1 * Sin(t1), cy - r1 * Cos(t1));
+    TKMRenderUI.WritePolyShape(pts, aCol);
+  end;
+end;
+
+// GUI.rx sprite scaled to fit an aSize square centred on X, Y (dim when not enabled)
+procedure WheelIcon(aID: Word; X, Y, aSize: Single; aEnabled: Boolean);
+var
+  w, h, s: Single;
+begin
+  if (aID = 0) or (aID > High(gGFXData[rxGui])) then Exit;
+  w := gGFXData[rxGui, aID].PxWidth;
+  h := gGFXData[rxGui, aID].PxHeight;
+  if (w <= 0) or (h <= 0) then Exit;
+  s := aSize / Max(w, h);
+  TKMRenderUI.WritePicture(Round(X - w * s / 2), Round(Y - h * s / 2), Round(w * s), Round(h * s),
+                           [anLeft, anRight, anTop, anBottom], rxGui, aID, aEnabled);
+end;
+
+procedure DrawWheel;
+const
+  GOLD = $FF40C8FF;
+  GOLD_DIM = $C03C8CB4;
+  BAND = $E8121A22;
+  HUB = $F40A0E12;
+  RED = $FF5050E0;
+  TOOL_DX: array [0..3] of Integer = (0, -1, 1, 0);
+  TOOL_DY: array [0..3] of Integer = (-1, 0, 0, 1);
+  CELL = 58;
+var
+  k, cx, cy, rs, r1, r2, step, a, x, y, tcx: Single;
+  I, ty, tw, px: Integer;
+  house: TKMHouseType;
+  picked, unlocked: Boolean;
+  icon: Word;
+  name, s: UnicodeString;
+  wood, stone: Integer;
+  fnt: TKMFont;
+  pts: TKMPointFArray;
+
+  function PageName(aPage: Integer): UnicodeString;
+  begin
+    case aPage of
+      0: Result := Tr('Basics', 'Temel');
+      1: Result := Tr('Food', 'Yiyecek');
+      2: Result := Tr('Industry', 'Sanayi');
+    else Result := Tr('Military', 'Ordu');
+    end;
+  end;
+
+  procedure Cost(aX, aY: Integer; aWare: TKMWareType; aCount: Integer);
+  begin
+    WheelIcon(gRes.Wares[aWare].GUIIcon, aX, aY, 22, True);
+    TKMRenderUI.WriteText(aX + 13, aY - 8, 30, IntToStr(aCount), fntOutline, taLeft, $FFFFFFFF);
+  end;
+
+begin
+  if (GamePlay = nil) or (gRes = nil) or (gRes.Fonts = nil) then Exit;
+  k := EnsureRange(gWheelT / 0.12, 0, 1);
+  cx := gVirtW * 0.57;
+  cy := gVirtH / 2 + 12;
+  rs := 160 * (0.92 + 0.08 * k);
+  r1 := rs - 42;
+  r2 := rs + 42;
+  step := 2 * Pi / WHEEL_SLOTS;
+
+  TKMRenderUI.WriteShape(0, 0, gVirtW, gVirtH, Fade($A0000000, k));
+
+  // Ring
+  WheelBand(cx, cy, r1 - 3, r2 + 3, 0, 2 * Pi, Fade($90000000, k));
+  WheelBand(cx, cy, r1, r2, 0, 2 * Pi, Fade(BAND, k));
+  WheelBand(cx, cy, r2 - 2, r2, 0, 2 * Pi, Fade(GOLD_DIM, k));
+  WheelBand(cx, cy, r1, r1 + 2, 0, 2 * Pi, Fade(GOLD_DIM, k));
+  for I := 0 to WHEEL_SLOTS - 1 do
+  begin
+    a := (I + 0.5) * step;
+    TKMRenderUI.WriteLine(cx + (r1 + 6) * Sin(a), cy - (r1 + 6) * Cos(a),
+                          cx + (r2 - 6) * Sin(a), cy - (r2 - 6) * Cos(a), Fade($38FFFFFF, k));
+  end;
+
+  // Picked sector: lit wedge, bright outer edge
+  if gWheelSel >= WHEEL_HOUSE then
+  begin
+    a := (gWheelSel - WHEEL_HOUSE) * step;
+    if HouseUnlocked(WHEEL_HOUSES[gWheelPage, gWheelSel - WHEEL_HOUSE]) then
+    begin
+      WheelBand(cx, cy, r1 + 2, r2 - 2, a - step / 2, a + step / 2, Fade($5040C8FF, k));
+      WheelBand(cx, cy, r2 - 1, r2 + 5, a - step / 2, a + step / 2, Fade(GOLD, k));
+    end
+    else
+    begin
+      WheelBand(cx, cy, r1 + 2, r2 - 2, a - step / 2, a + step / 2, Fade($403030C0, k));
+      WheelBand(cx, cy, r2 - 1, r2 + 5, a - step / 2, a + step / 2, Fade(RED, k));
+    end;
+  end;
+
+  // Houses of this page; not unlocked yet = shaded over (the batched draw ignores the grey tint)
+  for I := 0 to WHEEL_SLOTS - 1 do
+  begin
+    a := I * step;
+    house := WHEEL_HOUSES[gWheelPage, I];
+    picked := gWheelSel = WHEEL_HOUSE + I;
+    x := cx + rs * Sin(a);
+    y := cy - rs * Cos(a);
+    WheelIcon(gRes.Houses[house].GUIIcon, x, y, IfThen(picked, 56, 44), True);
+    if not HouseUnlocked(house) then
+      WheelDisc(x, y, IfThen(picked, 32, 26), $B4121A22);
+  end;
+
+  // Hub
+  WheelBand(cx, cy, r1 - 8, r1, 0, 2 * Pi, Fade($D0000000, k));
+  WheelDisc(cx, cy, r1 - 8, Fade(HUB, k));
+  WheelBand(cx, cy, r1 - 10, r1 - 8, 0, 2 * Pi, Fade(GOLD_DIM, k));
+  if gWheelAiming then
+  begin
+    // Where the stick points: a small gold arrowhead on the hub's rim
+    SetLength(pts, 3);
+    pts[0] := KMPointF(cx + (r1 - 4) * Sin(gWheelAim), cy - (r1 - 4) * Cos(gWheelAim));
+    pts[1] := KMPointF(cx + (r1 - 18) * Sin(gWheelAim - 0.13), cy - (r1 - 18) * Cos(gWheelAim - 0.13));
+    pts[2] := KMPointF(cx + (r1 - 18) * Sin(gWheelAim + 0.13), cy - (r1 - 18) * Cos(gWheelAim + 0.13));
+    TKMRenderUI.WritePolyShape(pts, Fade(GOLD, k));
+  end;
+
+  // Hub: the pick, its name and cost
+  if gWheelSel >= 0 then
+  begin
+    wood := 0;
+    stone := 0;
+    unlocked := True;
+    if gWheelSel >= WHEEL_HOUSE then
+    begin
+      house := WHEEL_HOUSES[gWheelPage, gWheelSel - WHEEL_HOUSE];
+      icon := gRes.Houses[house].GUIIcon;
+      name := gRes.Houses[house].HouseName;
+      wood := gRes.Houses[house].WoodCost;
+      stone := gRes.Houses[house].StoneCost;
+      unlocked := HouseUnlocked(house);
+    end
+    else
+    begin
+      icon := TOOL_ICON[gWheelSel];
+      case gWheelSel of
+        0: begin name := gResTexts[TX_BUILD_ROAD]; stone := 1; end;
+        1: name := gResTexts[TX_BUILD_FIELD];
+        2: begin name := gResTexts[TX_BUILD_WINE]; wood := 1; end;
+      else name := gResTexts[TX_BUILD_DEMOLISH];
+      end;
+    end;
+    WheelIcon(icon, cx, cy - 30, 50, True);
+    if not unlocked then
+      WheelDisc(cx, cy - 30, 30, $B40A0E12);
+    tw := Round(2 * (r1 - 18));
+    fnt := fntOutline;
+    if gRes.Fonts[fnt].GetTextSize(name).X > tw then fnt := fntGame;
+    TKMRenderUI.WriteText(Round(cx) - tw div 2, Round(cy) + 2, tw, name, fnt, taCenter, $FFFFFFFF);
+    if not unlocked then
+      TKMRenderUI.WriteText(Round(cx) - tw div 2, Round(cy) + 26, tw, Tr('Not available yet', 'Hen'#$FC'z yok'),
+                            fntGrey, taCenter, RED)
+    else
+    if (wood > 0) and (stone > 0) then
+    begin
+      Cost(Round(cx) - 38, Round(cy) + 36, wtTimber, wood);
+      Cost(Round(cx) + 14, Round(cy) + 36, wtStone, stone);
+    end
+    else
+    if wood > 0 then
+      Cost(Round(cx) - 12, Round(cy) + 36, wtTimber, wood)
+    else
+    if stone > 0 then
+      Cost(Round(cx) - 12, Round(cy) + 36, wtStone, stone);
+  end
+  else
+  begin
+    TKMRenderUI.WriteText(Round(cx) - 90, Round(cy) - 22, 180, PageName(gWheelPage), fntOutline, taCenter, GOLD);
+    TKMRenderUI.WriteText(Round(cx) - 90, Round(cy) + 4, 180, Tr('Point with the right stick', 'Sa'#$11F' analogla se'#$E7),
+                          fntGrey, taCenter, $FFC0C0C0);
+  end;
+
+  // Tools: a D-pad cross on the left, where the left thumb is
+  tcx := cx - r2 - 150;
+  TKMRenderUI.WriteShape(Round(tcx) - 7, Round(cy) - 20, 14, 40, Fade($FF2A2A2A, k));
+  TKMRenderUI.WriteShape(Round(tcx) - 20, Round(cy) - 7, 40, 14, Fade($FF2A2A2A, k));
+  for I := 0 to 3 do
+  begin
+    x := tcx + TOOL_DX[I] * CELL;
+    y := cy + TOOL_DY[I] * CELL;
+    picked := gWheelSel = I;
+    TKMRenderUI.WriteShape(Round(x) - 25, Round(y) - 25, 50, 50, Fade(BAND, k), Fade($50FFFFFF, k));
+    if picked then
+      TKMRenderUI.WriteOutline(Round(x) - 28, Round(y) - 28, 56, 56, 3, GOLD);
+    WheelIcon(TOOL_ICON[I], x, y, IfThen(picked, 40, 34), True);
+  end;
+
+  // Page tabs above the ring; R / left stick turn the page
+  ty := Round(cy - r2) - 46;
+  tw := 112;
+  px := Round(cx) - WHEEL_PAGES * tw div 2;
+  TKMRenderUI.WriteShape(px - 6, ty - 4, WHEEL_PAGES * tw + 58, 36, Fade($E00A0E12, k), Fade(GOLD_DIM, k));
+  for I := 0 to WHEEL_PAGES - 1 do
+  begin
+    s := PageName(I);
+    if I = gWheelPage then
+    begin
+      TKMRenderUI.WriteShape(px + I * tw + 4, ty, tw - 8, 28, Fade($D0141C26, k), Fade(GOLD_DIM, k));
+      TKMRenderUI.WriteShape(px + I * tw + 4, ty + 25, tw - 8, 3, GOLD);
+      TKMRenderUI.WriteText(px + I * tw, ty + 6, tw, s, fntGrey, taCenter, $FFFFFFFF);
+    end
+    else
+    if PageUnlocked(I) then
+      TKMRenderUI.WriteText(px + I * tw, ty + 6, tw, s, fntGrey, taCenter, $FFA0A0A0)
+    else
+      TKMRenderUI.WriteText(px + I * tw, ty + 6, tw, s, fntGrey, taCenter, $FF585858);
+  end;
+  DrawGlyph('R', px + WHEEL_PAGES * tw + 24, ty + 14);
+
+  // How to finish
+  y := cy + r2 + 26;
+  s := Tr('Release: take it', 'B'#$131'rak: se'#$E7);
+  name := Tr('Cancel', #$130'ptal');
+  tw := 30 + gRes.Fonts[fntGrey].GetTextSize(s).X + 24 + 30 + gRes.Fonts[fntGrey].GetTextSize(name).X;
+  px := Round(cx) - tw div 2;
+  DrawGlyph('L', px + 14, Round(y));
+  TKMRenderUI.WriteText(px + 30, Round(y) - 8, 400, s, fntGrey, taLeft, $FFFFFFFF);
+  Inc(px, 30 + gRes.Fonts[fntGrey].GetTextSize(s).X + 24);
+  DrawGlyph('o', px + 11, Round(y));
+  TKMRenderUI.WriteText(px + 28, Round(y) - 8, 200, name, fntGrey, taLeft, $FFFFFFFF);
+end;
+
 // Button bar at the bottom right: the live actions of this screen, with PlayStation glyphs
 procedure DrawButtonBar(aInGame: Boolean);
 type
@@ -1348,11 +1668,19 @@ begin
       Add('o', Tr('Close', 'Kapat'));
     end
     else
+    if (gCursor <> nil) and (gCursor.Mode <> cmNone) then
+    begin
+      // Build mode: what R and Circle do now
+      Add('R', Tr('Place', 'Koy'));
+      Add('o', Tr('Done', 'Bitir'));
+      Add('L', Tr('Build', #$130'n'#$15F'a'));
+    end
+    else
     begin
       Add('x', Tr('Select', 'Se'#$E7));
       Add('R', Tr('Order', 'Emir'));
       Add('o', Tr('Cancel', #$130'ptal'));
-      Add('L', Tr('Hold: Build', 'Bas'#$131'l'#$131': '#$130'n'#$15F'a'));
+      Add('L', Tr('Build', #$130'n'#$15F'a'));
       Add('t', Tr('Alert', 'Uyar'#$131));
       Add('S', Tr('Panel', 'Panel'));
     end;
@@ -1484,11 +1812,16 @@ begin
     gSlide := 224;
     gSlideDirty := True;
     gSidebarPinned := False;
+    gSidebarAuto := False;
+    gHouseSel := False;
   end
   else
     gMode := imFocus;
   gFocus := nil;
   gRingW := 0;
+  gWheel := False;
+  gCurDown[MOUSE_LEFT] := 0;
+  gCurDown[MOUSE_RIGHT] := 0;
   vr_gl_set_virtual(w, h);
   kam_resize(w, h);
   ApplyClocks;
@@ -1598,7 +1931,11 @@ begin
     // Overlays: focus ring, button bar, stick cursor (only the one of the style in use)
     if (gMode = imFocus) and (gFocus <> nil) then
       DrawFocusRing(dt);
-    if (not gInGame and (Length(NavTargets) > 0)) or (gInGame and ((gMode = imFocus) or (vr_time_us < gHintUntil))) then
+    // In game the bar shows for a while after a map starts, in focus mode and in build mode
+    // (there R places and Circle ends it, not what they do elsewhere)
+    if not gWheel and ((not gInGame and (Length(NavTargets) > 0))
+    or (gInGame and ((gMode = imFocus) or (vr_time_us < gHintUntil)
+                     or ((gCursor <> nil) and (gCursor.Mode <> cmNone))))) then
       DrawButtonBar(gInGame);
     if gWheel then
       DrawWheel

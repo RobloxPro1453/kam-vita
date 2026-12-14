@@ -564,21 +564,22 @@ index 3654e1f..38de8bf 100644
  end;
  
 diff --git a/src/gui/KM_InterfaceGamePlay.pas b/src/gui/KM_InterfaceGamePlay.pas
-index 133af89..d441d18 100644
+index 133af89..5d60403 100644
 --- a/src/gui/KM_InterfaceGamePlay.pas
 +++ b/src/gui/KM_InterfaceGamePlay.pas
-@@ -387,6 +387,10 @@ type
+@@ -387,6 +387,11 @@ type
      function IsFullScreenPageVisible: Boolean;
      property SidebarScrollMax: Integer read fSidebarScrollMax;
      {$ENDIF}
 +    {$IFDEF VITA}
 +    procedure SetSidebarSlide(aSlide: Integer);
-+    property VitaBuild: TKMGUIGameBuild read fGuiGameBuild;
++    procedure VitaBuildPick(aTool: Integer; aHouse: Byte);
++    function VitaSelectedHouse: Boolean;
 +    {$ENDIF}
      procedure SyncUI(aMoveViewport: Boolean = True); override;
      procedure UpdateHotkeys; override;
      procedure UpdateState(aGlobalTickCount: Cardinal); override;
-@@ -999,8 +1003,9 @@ begin
+@@ -999,8 +1004,9 @@ begin
    showSwords := (Panel_Main.Height >= PANEL_MIN_HEIGHT);
    Sidebar_Middle.Visible := showSwords;
  
@@ -589,7 +590,7 @@ index 133af89..d441d18 100644
  
    Panel_Stats_Background.Left := -Panel_Stats.Left;
    Panel_Stats_Background.Top := -Panel_Stats.Top;
-@@ -1047,6 +1052,30 @@ begin
+@@ -1047,6 +1053,53 @@ begin
  end;
  
  
@@ -614,13 +615,36 @@ index 133af89..d441d18 100644
 +  Panel_MessageLog.Left := TOOLBAR_WIDTH - aSlide;
 +  Image_Clock.Left := 232 - aSlide;
 +end;
++
++
++// Build wheel pick. A selected unit or house owns the side panel and its update resets the build
++// cursor every tick (UpdateSelectedObject -> HidePages -> build Hide), so drop the selection and
++// open the build page first, like the PC build tab does.
++procedure TKMGamePlayInterface.VitaBuildPick(aTool: Integer; aHouse: Byte);
++begin
++  if gMySpectator.Selected <> nil then
++  begin
++    gMySpectator.Selected := nil;
++    UpdateSelectedObject;
++  end;
++  if not fGuiGameBuild.Visible then
++    SwitchPage(Button_Main[tbBuild]);
++  fGuiGameBuild.VitaPick(aTool, aHouse);
++end;
++
++
++// A house of the player is selected (its page is what the side panel is for)
++function TKMGamePlayInterface.VitaSelectedHouse: Boolean;
++begin
++  Result := (gMySpectator.Selected is TKMHouse) and fGuiGameHouse.Visible;
++end;
 +{$ENDIF}
 +
 +
  procedure TKMGamePlayInterface.ScrollSidebar(aDelta: Integer);
  begin
    if fSidebarScrollMax = 0 then Exit;
-@@ -1066,7 +1095,8 @@ end;
+@@ -1066,7 +1119,8 @@ end;
  function TKMGamePlayInterface.IsOverScrollableSidebar(X, Y: Integer): Boolean;
  
  begin
@@ -630,7 +654,7 @@ index 133af89..d441d18 100644
              and not ((X >= MinimapView.AbsLeft) and (X < MinimapView.AbsLeft + MinimapView.Width)
                       and (Y >= MinimapView.AbsTop) and (Y < MinimapView.AbsTop + MinimapView.Height));
  end;
-@@ -1086,7 +1116,7 @@ begin
+@@ -1086,7 +1140,7 @@ begin
    Label_Pause1 := TKMLabel.Create(Panel_Pause, (Panel_Main.Width div 2), (Panel_Main.Height div 2),
      gResTexts[TX_POPUP_PAUSE], fntAntiqua, taCenter);
    Label_Pause2 := TKMLabel.Create(Panel_Pause, (Panel_Main.Width div 2), (Panel_Main.Height div 2) + 20,
@@ -639,7 +663,7 @@ index 133af89..d441d18 100644
    Bevel_Pause.AnchorsStretch; // Anchor to all sides
    Image_Pause.ImageCenter;
    Label_Pause1.AnchorsCenter;
-@@ -3339,6 +3369,10 @@ begin
+@@ -3339,6 +3393,10 @@ begin
    // Don't render toolbar when SAVE_MAP_TO_FBO is set
    if SAVE_MAP_TO_FBO_RENDER then Exit(0);
  
@@ -648,6 +672,24 @@ index 133af89..d441d18 100644
 +  Exit(0);
 +  {$ENDIF}
    Result := TOOLBAR_WIDTH;
+ end;
+ 
+@@ -3428,7 +3486,16 @@ begin
+       MessageLog_Close(nil)
+     else
+     if Button_Back.Visible then
+-      SwitchPage(Button_Back);
++      SwitchPage(Button_Back)
++    {$IFDEF VITA}
++    else
++    // Circle on the Vita: last, let go of the selected house / unit (its page goes with it)
++    if gMySpectator.Selected <> nil then
++    begin
++      gMySpectator.Selected := nil;
++      UpdateSelectedObject;
++    end
++    {$ENDIF};
+   end;
  end;
  
 diff --git a/src/gui/KM_InterfaceMainMenu.pas b/src/gui/KM_InterfaceMainMenu.pas
@@ -715,56 +757,40 @@ index 8bf8f90..33503ff 100644
  
  
 diff --git a/src/gui/pages_game/KM_GUIGameBuild.pas b/src/gui/pages_game/KM_GUIGameBuild.pas
-index 0e749ca..6f5eb23 100644
+index 0e749ca..f6701c4 100644
 --- a/src/gui/pages_game/KM_GUIGameBuild.pas
 +++ b/src/gui/pages_game/KM_GUIGameBuild.pas
-@@ -35,6 +35,12 @@ type
+@@ -35,6 +35,10 @@ type
      function Visible: Boolean;
      procedure UpdateHotkeys;
      procedure UpdateState;
 +    {$IFDEF VITA}
-+    // Vita build wheel: 0 road, 1 field, 2 wine, 3 erase, 4.. houses in the GUI order
-+    function VitaCount: Integer;
-+    function VitaButton(aIndex: Integer): TKMButtonFlat;
-+    procedure VitaPress(aIndex: Integer);
++    // Vita build wheel: aTool 0 road, 1 field, 2 vineyard, 3 erase; -1 = the house aHouse
++    procedure VitaPick(aTool: Integer; aHouse: Byte);
 +    {$ENDIF}
    end;
  
  
-@@ -183,6 +189,41 @@ begin
+@@ -183,6 +187,27 @@ begin
  end;
  
  
 +{$IFDEF VITA}
-+function TKMGUIGameBuild.VitaCount: Integer;
++procedure TKMGUIGameBuild.VitaPick(aTool: Integer; aHouse: Byte);
++var
++  I: Integer;
 +begin
-+  Result := 4 + GUI_HOUSE_COUNT;
-+end;
-+
-+
-+function TKMGUIGameBuild.VitaButton(aIndex: Integer): TKMButtonFlat;
-+begin
-+  case aIndex of
-+    0: Result := Button_BuildRoad;
-+    1: Result := Button_BuildField;
-+    2: Result := Button_BuildWine;
-+    3: Result := Button_BuildCancel;
-+  else
-+    Result := Button_Build[aIndex - 3];
-+  end;
-+end;
-+
-+
-+procedure TKMGUIGameBuild.VitaPress(aIndex: Integer);
-+begin
-+  case aIndex of
++  case aTool of
 +    0: PlanRoad;
 +    1: PlanField;
 +    2: PlanWine;
 +    3: ErasePlan;
 +  else
-+    if Button_Build[aIndex - 3].Enabled then
-+      Build_ButtonClick(Button_Build[aIndex - 3]);
++    // Locks are checked here, not on the buttons: they are only refreshed while the page is shown
++    if gMySpectator.Hand.Locks.HouseCanBuild(TKMHouseType(aHouse)) then
++      for I := 1 to GUI_HOUSE_COUNT do
++        if Byte(GUIHouseOrder[I]) = aHouse then
++          Build_ButtonClick(Button_Build[I]);
 +  end;
 +end;
 +{$ENDIF}

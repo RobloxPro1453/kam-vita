@@ -284,8 +284,27 @@ Full plan and the owner's feedback: [VITA_UX.md](VITA_UX.md).
       every step down. Governor now steps up on one frame > 1.3 budget or two > 0.9 in a row, and
       down while the worst frame stays under 1.25 budget at the slower clock. GPU top clock 166 MHz
       (swap waits 0.2 ms: the GPU idles).
+- [x] Round 13 (owner: "the wheel is ugly, doesn't work with a soldier selected, L+stick zoom fights it,
+      the side panel toggle has small critical bugs"). Rethought L as one job:
+  - L+left stick zoom removed (zoom = rear / screen pinch); the wheel opens on the L press itself.
+  - Root cause of "no wheel with a soldier selected": the engine's UpdateSelectedObject hides the
+    build page every tick while a unit / house is selected, and that resets the cursor to cmNone.
+    New `VitaBuildPick` drops the selection and opens the build page first (like the PC build tab).
+  - Lock state was read from the build buttons, which only refresh while that page is shown: the
+    wheel offered locked houses. Now `Hand.Locks.HouseCanBuild` directly (engine and host).
+  - Wheel redrawn: ring of 7 fixed slots per page (basics / food / industry / military, R or a left
+    stick flick turns the page), lit wedge + stick arrowhead, the pick's name and wood / stone cost in
+    the hub, tools on a D-pad cross on the left (left thumb), locked houses shaded with "not yet".
+  - Mouse buttons are released only by the button that pressed them: a button let go under the
+    wheel never sends a stray release (a release places houses).
+  - Side panel: Circle now lets go of the selected house / troop (end of the engine's Esc chain);
+    selecting a house brings the panel in and deselecting takes it out again (only if it came by
+    itself); closing by rear tap hands the focus back to the cursor (ring was left on an off-screen
+    panel); a new gameplay interface (load / restart) re-applies the slide; a Start press seen while
+    the wheel was open no longer toggles on its release.
+  - Button bar in build mode: R Place, Circle Done, L Build.
 - [ ] Menu shell: L/R tabs, console layout for the options page
 - [ ] Boot: font / GUIMain texture cache (the remaining big items above)
-- [ ] In-game: build wheel (hold L), context panel, top resource strip, cursor magnetism on units
+- [ ] In-game: context panel, top resource strip, cursor magnetism on units
 - [ ] Boot: atlas cache, sliced texture uploads, late campaign scan
 - [ ] Polish: transitions, PC wording audit, suspend / resume, LiveArea

@@ -73,9 +73,12 @@ KaM's menus are pages of small buttons centred on a 1024x768 parchment. On the V
 The PC side panel (build, distribution, stats, menu) covers a third of a 5-inch screen.
 
 - **Full-screen map** by default. A slim top strip: resources that matter, game time, alerts.
-- **Build wheel**: hold L, pick a category / house with the right stick (radial, 8 slots), release to
-  start placing. Roads, fields, vineyards and demolish are on the wheel too. Placement: the world cursor
-  shows the house, Cross places, Cross held and dragged lays roads / fields.
+- **Build wheel** (as built, round 13): L does one thing in game: hold it and the wheel opens at once.
+  Four fixed pages (basics, food, industry, military) of seven houses, so a house is always in the same
+  direction; R or a left stick flick turns the page; the D-pad picks road / field / vineyard / erase
+  (drawn as a cross on the left, under the left thumb). Release L to take it. Placement: the world
+  cursor shows the house, R (or Cross) places, R held and steered lays roads / fields; Circle ends.
+  Zoom is not on a button: pinch on the rear pad or the screen.
 - **Context panel**: Cross on a unit, house or group opens a compact panel from the right edge (focus
   style, D-pad inside it, Circle closes). Panels: house (wares, workers, repair), barracks / school
   queues, army group (formation, split, join, feed, halt).
