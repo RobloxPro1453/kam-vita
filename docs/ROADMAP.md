@@ -203,3 +203,22 @@ Goal: every KaM unit compiles with `ppcrossarm`, and the linked ELF boots to the
   frame become ~165 draws, so draw calls are not the main cost.
 - Profiling in kam.log: `engine X ms (ticks T, render R)` and `draws N/frame`, `[gl] batch breaks: ...`
   (what ends batches). Next: read these from the real Vita and attack the bigger of ticks / render.
+
+## Round 6 (2026-12-14)
+- Real-Vita log of round 5: render 15-21 ms at 333 MHz (dominant), ticks up to 11 ms in battles, autosave
+  0.8-1.2 s hitch, swap 0.2 ms (GPU idle). Music was silent: the Vita has one OpenAL device, so
+  `bass_vita.c` no longer opens its own; the stream thread waits for the sound effects' context and shares it.
+- Controls: R (and Circle) = right click / order, so the right thumb stays on the stick to turn the facing
+  arrow while R is held. The map does not scroll (left stick or edge) while an order is held: the arrow used
+  to move with the view and the order went to the old spot. Zoom = hold L + left stick up/down.
+- PC key names: `TKMResKeys.GetKeyNameById` returns Vita buttons (Pause = SELECT, alert = TRIANGLE) or
+  nothing, so hints drop keyboard keys; the pause text says "SELECT"; the keyboard bindings button is hidden.
+- Boot screen: `splash.z` (zlib raw RGB, made by `sce_sys/make_images.py`) with a progress bar driven by the
+  engine's loading callbacks (9 steps), instead of a frozen frame with the GL info.
+- Saves: on the Vita `TKMWorkerThread` runs `TKMWorkerJob`s on a real thread (FPC has no closures), so
+  compressing and writing saves and the autosave rename happen off the game thread; synchronous work and
+  `Save` wait for queued jobs first, which keeps the order.
+- vita.cfg version 2: in-game default 444 / 222 MHz (old files are rewritten once).
+- README: controls with drawn PlayStation-style button glyphs (`docs/img/buttons/make_buttons.py`).
+- Verified in Vita3K: splash and bar, music thread shares the context, pause text, no scroll while R held.
+  Not yet tested on the real Vita.

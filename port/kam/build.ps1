@@ -87,11 +87,11 @@ $objs  = @(Get-ChildItem "$units\*.o" | ForEach-Object FullName)
 $objs += @(Get-ChildItem "$rtl\rtl\*.o" | Where-Object Name -ne "allwinner_a20.o" | ForEach-Object FullName)
 $objs += @(Get-ChildItem "$rtl\rtl-extra\*.o" -ErrorAction SilentlyContinue | ForEach-Object FullName)
 
-foreach ($c in "$rt\vitahost.c", "$here\vitamain.c", "$here\bass_vita.c") {
+foreach ($c in "$rt\vitahost.c", "$here\vitamain.c", "$here\bass_vita.c", "$here\gl_thunks.S") {
     arm-vita-eabi-gcc -c -O2 -Wall -Wno-unused-function "-I$root\ref\minimp3" -o "$out\$([IO.Path]::GetFileNameWithoutExtension($c)).o" $c
     if ($LASTEXITCODE) { throw "cc failed: $c" }
 }
-arm-vita-eabi-gcc "-Wl,-q" "-Wl,--gc-sections" "-Wl,--defsym=__sce_headroom=0x10000" -o "$out\kamvita.elf" "$out\vitahost.o" "$out\vitamain.o" "$out\bass_vita.o" @objs `
+arm-vita-eabi-gcc "-Wl,-q" "-Wl,--gc-sections" "-Wl,--defsym=__sce_headroom=0x10000" -o "$out\kamvita.elf" "$out\vitahost.o" "$out\vitamain.o" "$out\bass_vita.o" "$out\gl_thunks.o" @objs `
     -lopenal -lvorbisfile -lvorbis -logg `
     -lvitaGL -lvitashark -lSceShaccCgExt -lmathneon -ltaihen_stub -lSceShaccCg_stub -lSceKernelDmacMgr_stub `
     -lSceGxm_stub -lSceDisplay_stub -lSceSysmodule_stub -lSceCommonDialog_stub -lSceAppMgr_stub -lSceTouch_stub -lSceCtrl_stub -lSceAudio_stub -lSceAudioIn_stub -lstdc++ `
@@ -107,5 +107,6 @@ vita-pack-vpk -s "$out\param.sfo" -b "$out\eboot.bin" `
     -a "$s\livearea\contents\bg.png=sce_sys/livearea/contents/bg.png" `
     -a "$s\livearea\contents\startup.png=sce_sys/livearea/contents/startup.png" `
     -a "$s\livearea\contents\template.xml=sce_sys/livearea/contents/template.xml" `
+    -a "$here\splash.z=splash.z" `
     "$out\kamvita.vpk"
 Write-Host "OK -> $out\kamvita.vpk"

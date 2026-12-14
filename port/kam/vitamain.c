@@ -1039,6 +1039,127 @@ void vr_gl_swap(void)
     vglSwapBuffers(GL_FALSE);
 }
 
+/* ---- Boot splash: app0:splash.z (zlib raw RGB 960x544, made by sce_sys/make_images.py)
+   with a progress bar, shown while the engine loads instead of a frozen frame. ---- */
+static GLuint g_splash_tex;
+static int g_splash_on, g_splash_steps, g_splash_total;
+static SceUInt64 g_splash_last;
+
+static void splash_load(void)
+{
+    SceUID fd = sceIoOpen("app0:splash.z", SCE_O_RDONLY, 0);
+    if (fd < 0)
+        return;
+    int len = (int)sceIoLseek(fd, 0, SCE_SEEK_END);
+    sceIoLseek(fd, 0, SCE_SEEK_SET);
+    unsigned char *z = malloc(len);
+    uLongf rawlen = SCREEN_W * SCREEN_H * 3;
+    unsigned char *raw = malloc(rawlen);
+    if (z && raw && sceIoRead(fd, z, len) == len &&
+        uncompress(raw, &rawlen, z, len) == Z_OK && rawlen == SCREEN_W * SCREEN_H * 3) {
+        glGenTextures(1, &g_splash_tex);
+        glBindTexture(GL_TEXTURE_2D, g_splash_tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, SCREEN_W, SCREEN_H, 0, GL_RGB, GL_UNSIGNED_BYTE, raw);
+    }
+    sceIoClose(fd);
+    free(z);
+    free(raw);
+}
+
+static void splash_quad(float x1, float y1, float x2, float y2)
+{
+    glBegin(GL_QUADS);
+    glTexCoord2f(0, 0); glVertex2f(x1, y1);
+    glTexCoord2f(1, 0); glVertex2f(x2, y1);
+    glTexCoord2f(1, 1); glVertex2f(x2, y2);
+    glTexCoord2f(0, 1); glVertex2f(x1, y2);
+    glEnd();
+}
+
+static void splash_draw(void)
+{
+    if (!g_splash_tex)
+        return;
+    float p = g_splash_total > 0 ? (float)g_splash_steps / g_splash_total : 0;
+    if (p > 1) p = 1;
+    vr_batch_flush();
+    GLint vp[4];
+    GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST), depth = glIsEnabled(GL_DEPTH_TEST),
+              blend = glIsEnabled(GL_BLEND);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    glViewport(0, 0, SCREEN_W, SCREEN_H);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glOrtho(0, SCREEN_W, SCREEN_H, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    glColor4f(1, 1, 1, 1);
+    glBindTexture(GL_TEXTURE_2D, g_splash_tex);
+    glEnable(GL_TEXTURE_2D);
+    splash_quad(0, 0, SCREEN_W, SCREEN_H);
+    glDisable(GL_TEXTURE_2D);
+    glColor4f(140 / 255.f, 30 / 255.f, 24 / 255.f, 1); /* the "Remake" red */
+    splash_quad(280, 440, 280 + 400 * p, 455);
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glViewport(vp[0], vp[1], vp[2], vp[3]);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+    if (depth) glEnable(GL_DEPTH_TEST);
+    if (blend) glEnable(GL_BLEND);
+    glBindTexture(GL_TEXTURE_2D, g_tex_bound[g_unit]);
+    tex_invalidate();
+    tex_apply();
+    state_cache_reset();
+    g_matmode = GL_MODELVIEW;
+    glColor4f(g_cr, g_cg, g_cb, g_ca);
+    vglSwapBuffers(GL_FALSE);
+    g_splash_last = sceKernelGetProcessTimeWide();
+}
+
+/* aTotal: loading steps expected (the bar's 100 %) */
+void vr_splash_begin(int total)
+{
+    if (!g_splash_tex)
+        splash_load();
+    g_splash_on = 1;
+    g_splash_steps = 0;
+    g_splash_total = total;
+    splash_draw();
+}
+
+/* Engine loading callback: advance the bar, redraw at most every 40 ms */
+void vr_splash_step(void)
+{
+    if (!g_splash_on)
+        return;
+    g_splash_steps++;
+    if (sceKernelGetProcessTimeWide() - g_splash_last >= 40000)
+        splash_draw();
+}
+
+void vr_splash_end(void)
+{
+    if (!g_splash_on)
+        return;
+    sceClibPrintf("[splash] %d loading steps\n", g_splash_steps);
+    g_splash_steps = g_splash_total;
+    splash_draw();
+    g_splash_on = 0;
+    if (g_splash_tex) {
+        glDeleteTextures(1, &g_splash_tex);
+        g_splash_tex = 0;
+    }
+}
+
 /* Input snapshot in virtual screen coordinates. */
 typedef struct {
     int touches;     /* front touch points (0..2) */

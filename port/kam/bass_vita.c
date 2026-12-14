@@ -18,6 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <psp2/kernel/threadmgr.h>
 #define MINIMP3_IMPLEMENTATION
 #include "minimp3_ex.h"
 #include <vorbis/vorbisfile.h>
@@ -357,8 +358,20 @@ static void service_stream(stream *s, uint64_t t) {
 
 static void *stream_thread(void *arg) {
   (void)arg;
+  // Decode off the main thread's core (USER_1 | USER_2)
+  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), 0x20000 | 0x40000);
+  // The Vita has one audio output for OpenAL: music shares the context the engine's sound
+  // effects create (on another thread, at about the same time), so wait for it.
+  for (int i = 0; i < 1500 && g_running && !g_context; i++) {
+    g_context = alcGetCurrentContext();
+    if (!g_context) usleep(10000);
+  }
+  if (!g_context) {
+    LOG("no OpenAL context to share, music disabled");
+    return NULL;
+  }
   if (p_alcSetThreadContext) p_alcSetThreadContext(g_context);
-  else alcMakeContextCurrent(g_context);
+  LOG("music shares the sound effects' OpenAL context");
   while (g_running) {
     uint64_t t = now_ms();
     pthread_mutex_lock(&g_lock);
@@ -412,27 +425,15 @@ API BOOL BASS_Init(int device, DWORD freq, DWORD flags, void *win, void *clsid) 
     g_error = BASS_ERROR_ALREADY;
     return 0;
   }
-  g_device = alcOpenDevice(NULL);
-  if (!g_device) {
-    LOG("alcOpenDevice failed");
-    g_error = BASS_ERROR_INIT;
-    return 0;
-  }
-  ALCint attrs[] = {ALC_FREQUENCY, (ALCint)(freq ? freq : 44100), 0};
-  g_context = alcCreateContext(g_device, attrs);
-  if (!g_context) {
-    alcCloseDevice(g_device);
-    g_device = NULL;
-    g_error = BASS_ERROR_INIT;
-    return 0;
-  }
+  (void)freq;
+  // Device and context come from the sound effects (see stream_thread)
+  g_device = NULL;
+  g_context = NULL;
   if (alcIsExtensionPresent(NULL, "ALC_EXT_thread_local_context"))
     p_alcSetThreadContext = (PFNALCSETTHREADCONTEXTPROC)alcGetProcAddress(NULL, "alcSetThreadContext");
   memset(g_streams, 0, sizeof(g_streams));
   g_running = 1;
   if (pthread_create(&g_thread, NULL, stream_thread, NULL) != 0) {
-    alcDestroyContext(g_context);
-    alcCloseDevice(g_device);
     g_error = BASS_ERROR_INIT;
     return 0;
   }
@@ -449,9 +450,7 @@ API BOOL BASS_Free(void) {
   }
   g_running = 0;
   pthread_join(g_thread, NULL);
-  alcDestroyContext(g_context);
-  alcCloseDevice(g_device);
-  g_context = NULL;
+  g_context = NULL; // shared, owned by the sound effects
   g_device = NULL;
   g_inited = 0;
   g_error = BASS_OK;

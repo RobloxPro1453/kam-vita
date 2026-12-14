@@ -50,3 +50,16 @@ d = ImageDraw.Draw(st)
 centered(d, 280, 40, "KaM Remake", ImageFont.truetype(font_path, 34), INK)
 centered(d, 280, 92, "Start", ImageFont.truetype(font_path, 26), RED)
 save(st, f"{here}/livearea/contents/startup.png")
+
+# splash.z 960x544: boot screen, zlib-compressed raw RGB (vitamain.c draws a progress bar
+# into the empty frame at y 440..454, x 280..680)
+import zlib
+sp = parchment(960, 544)
+d = ImageDraw.Draw(sp)
+centered(d, 960, 150, "Knights and Merchants", ImageFont.truetype(font_path, 66), INK)
+centered(d, 960, 234, "Remake", ImageFont.truetype(font_path, 50), RED)
+d.line([340, 316, 620, 316], fill=INK, width=2)
+centered(d, 960, 334, "PS Vita port", ImageFont.truetype(font_path, 32), INK)
+d.rectangle([276, 436, 684, 458], outline=INK, width=2)
+with open(f"{here}/../splash.z", "wb") as f:
+    f.write(zlib.compress(sp.convert("RGB").tobytes(), 9))

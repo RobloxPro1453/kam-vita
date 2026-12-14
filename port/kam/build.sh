@@ -97,5 +97,6 @@ vita-pack-vpk -s "$out/param.sfo" -b "$out/eboot.bin" \
   -a "$s/livearea/contents/bg.png=sce_sys/livearea/contents/bg.png" \
   -a "$s/livearea/contents/startup.png=sce_sys/livearea/contents/startup.png" \
   -a "$s/livearea/contents/template.xml=sce_sys/livearea/contents/template.xml" \
+  -a "$here/splash.z=splash.z" \
   "$out/kamvita.vpk"
 echo "OK -> $out/kamvita.vpk"

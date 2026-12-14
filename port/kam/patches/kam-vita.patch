@@ -14,10 +14,32 @@ index 903e719..9f968cc 100644
      gRes.LoadGameResources(gGameSettings.GFX.AlphaShadows, True);
    {$ENDIF}
 diff --git a/src/KM_MainAndroid.inc b/src/KM_MainAndroid.inc
-index 396d4cd..cab508c 100644
+index 396d4cd..285f8bd 100644
 --- a/src/KM_MainAndroid.inc
 +++ b/src/KM_MainAndroid.inc
-@@ -318,6 +318,11 @@ end;
+@@ -165,15 +165,21 @@ begin
+ end;
+ 
+ 
++{$IFDEF VITA}
++procedure vr_splash_step; cdecl; external;
++{$ENDIF}
++
+ procedure TKMMain.HandleLoadingStep;
+ begin
+   //No splash form on Android, loading screen is shown by the Android host
++  {$IFDEF VITA}vr_splash_step;{$ENDIF}
+ end;
+ 
+ 
+ procedure TKMMain.HandleLoadingText(const aText: UnicodeString);
+ begin
+   ALog('Loading: ' + string(aText));
++  {$IFDEF VITA}vr_splash_step;{$ENDIF}
+ end;
+ 
+ 
+@@ -318,6 +324,11 @@ end;
  
  
  // Called by GLSurfaceView for every frame. Does all due game ticks, UI update and render
@@ -29,7 +51,7 @@ index 396d4cd..cab508c 100644
  procedure TKMMain.Frame;
  const
    UI_UPDATE_INTERVAL = 100;
-@@ -325,11 +330,13 @@ const
+@@ -325,11 +336,13 @@ const
  var
    ticksDone: Integer;
    timeSinceTick, timeSinceUpdateUI, renderDelta: Cardinal;
@@ -43,7 +65,7 @@ index 396d4cd..cab508c 100644
    while (timeSinceTick >= fGameTickInterval) and (ticksDone < MAX_TICKS_PER_FRAME) do
    begin
      gGameApp.DoGameTick;
-@@ -338,6 +345,7 @@ begin
+@@ -338,6 +351,7 @@ begin
      fTickSchedule := AddWithOverflow(fTickSchedule, fGameTickInterval);
      timeSinceTick := TimeSince(fTickSchedule);
    end;
@@ -51,7 +73,7 @@ index 396d4cd..cab508c 100644
    // Too far behind - skip the backlog instead of fast-forwarding later
    if timeSinceTick >= fGameTickInterval then
      fTickSchedule := TimeGet;
-@@ -355,7 +363,9 @@ begin
+@@ -355,7 +369,9 @@ begin
    UpdateFPS(renderDelta);
  
    gGameApp.UpdateStateIdle(renderDelta);
@@ -73,6 +95,281 @@ index 5d7b2aa..76718dc 100644
    {$IFDEF WDC} ZLib, {$ENDIF}
    KM_CommonUtils, KM_Defaults;
  
+diff --git a/src/common/KM_WorkerThread.pas b/src/common/KM_WorkerThread.pas
+index 6ee3ba1..c5eb25f 100644
+--- a/src/common/KM_WorkerThread.pas
++++ b/src/common/KM_WorkerThread.pas
+@@ -23,14 +23,35 @@ type
+   TKMWorkerProc = procedure of object;
+   TKMWorkerDoneProc = procedure(const aTaskName: string) of object;
+ 
++  {$IFDEF VITA}
++  // A unit of background work (no closures in FPC 3.2): the worker runs then frees it
++  TKMWorkerJob = class
++  public
++    procedure Run; virtual; abstract;
++  end;
++  {$ENDIF}
++
+   TKMWorkerThread = class
+   private
++    {$IFDEF VITA}
++    fLock: TRTLCriticalSection;
++    fJobs: TList;     // TKMWorkerJob, run in order on fRunner
++    fPending: Integer; // queued + running (under fLock)
++    fRunner: TThread;
++    function TakeJob: TKMWorkerJob;
++    procedure JobDone;
++    {$ENDIF}
+     function GetFinished: Boolean;
+   public
+     //Special mode for exception handling. Runs work synchronously inside QueueWork
+     fSynchronousExceptionMode: Boolean;
+ 
+     constructor Create(const aThreadName: string = '');
++    {$IFDEF VITA}
++    destructor Destroy; override;
++    // Runs aJob on the background thread after earlier jobs (synchronously in exception mode)
++    procedure QueueJob(aJob: TKMWorkerJob);
++    {$ENDIF}
+ 
+     // Work is executed synchronously (immediately)
+     procedure QueueWork(aProc: TKMWorkerProc; aTaskName: string = '');
+@@ -93,14 +114,131 @@ uses
+ 
+ 
+ {$IFDEF FPC}
+-{ TKMWorkerThread (synchronous FPC implementation) }
++{$IFDEF VITA}
++type
++  // Background thread of one TKMWorkerThread: runs its queued jobs in order
++  TKMJobRunner = class(TThread)
++  private
++    fOwner: TKMWorkerThread;
++  protected
++    procedure Execute; override;
++  public
++    constructor Create(aOwner: TKMWorkerThread);
++  end;
++
++
++constructor TKMJobRunner.Create(aOwner: TKMWorkerThread);
++begin
++  fOwner := aOwner;
++  inherited Create(False);
++end;
++
++
++procedure TKMJobRunner.Execute;
++var
++  job: TKMWorkerJob;
++begin
++  while not Terminated do
++  begin
++    job := fOwner.TakeJob;
++    if job = nil then
++    begin
++      Sleep(5);
++      Continue;
++    end;
++    try
++      try
++        job.Run;
++      finally
++        job.Free;
++      end;
++    except
++      on E: Exception do
++        gLog.AddTime('Background job failed: ' + E.Message);
++    end;
++    fOwner.JobDone;
++  end;
++end;
++{$ENDIF}
++
++
++{ TKMWorkerThread (synchronous FPC implementation; on the Vita jobs run on a real thread) }
+ constructor TKMWorkerThread.Create(const aThreadName: string = '');
+ begin
+   inherited Create;
+   fSynchronousExceptionMode := False;
++  {$IFDEF VITA}
++  InitCriticalSection(fLock);
++  fJobs := TList.Create;
++  {$ENDIF}
++end;
++
++
++{$IFDEF VITA}
++destructor TKMWorkerThread.Destroy;
++begin
++  WaitForAllWorkToComplete;
++  if fRunner <> nil then
++  begin
++    fRunner.Terminate;
++    fRunner.WaitFor;
++    fRunner.Free;
++  end;
++  fJobs.Free;
++  DoneCriticalSection(fLock);
++  inherited;
++end;
++
++
++procedure TKMWorkerThread.QueueJob(aJob: TKMWorkerJob);
++begin
++  if fSynchronousExceptionMode then
++  begin
++    WaitForAllWorkToComplete;
++    try
++      aJob.Run;
++    finally
++      aJob.Free;
++    end;
++    Exit;
++  end;
++  EnterCriticalSection(fLock);
++  try
++    fJobs.Add(aJob);
++    Inc(fPending);
++  finally
++    LeaveCriticalSection(fLock);
++  end;
++  if fRunner = nil then
++    fRunner := TKMJobRunner.Create(Self);
+ end;
+ 
+ 
++function TKMWorkerThread.TakeJob: TKMWorkerJob;
++begin
++  Result := nil;
++  EnterCriticalSection(fLock);
++  try
++    if fJobs.Count > 0 then
++    begin
++      Result := TKMWorkerJob(fJobs[0]);
++      fJobs.Delete(0);
++    end;
++  finally
++    LeaveCriticalSection(fLock);
++  end;
++end;
++
++
++procedure TKMWorkerThread.JobDone;
++begin
++  EnterCriticalSection(fLock);
++  Dec(fPending);
++  LeaveCriticalSection(fLock);
++end;
++{$ENDIF}
++
++
+ function TKMWorkerThread.GetFinished: Boolean;
+ begin
+   Result := False;
+@@ -115,6 +253,7 @@ end;
+ 
+ procedure TKMWorkerThread.QueueWorkAndCallback(aProc: TKMWorkerProc; aOnDone: TKMWorkerDoneProc = nil; aTaskName: string = '');
+ begin
++  {$IFDEF VITA}WaitForAllWorkToComplete;{$ENDIF} // keep the order with queued jobs
+   aProc();
+ 
+   if Assigned(aOnDone) then
+@@ -124,6 +263,7 @@ end;
+ 
+ procedure TKMWorkerThread.QueueWorkAndLog(aProc: TKMWorkerProc; aTaskName: string = '');
+ begin
++  {$IFDEF VITA}WaitForAllWorkToComplete;{$ENDIF}
+   aProc();
+   gLog.AddTime('Job "%s" is completed', [aTaskName]);
+ end;
+@@ -132,6 +272,11 @@ end;
+ procedure TKMWorkerThread.WaitForAllWorkToComplete;
+ begin
+   // Nothing to wait for - all work is done synchronously
++  {$IFDEF VITA}
++  // ...except the background jobs
++  while fPending > 0 do
++    Sleep(2);
++  {$ENDIF}
+ end;
+ {$ENDIF}
+ 
+diff --git a/src/common/KM_WorkerThreadUtils.pas b/src/common/KM_WorkerThreadUtils.pas
+index ced4191..00263f6 100644
+--- a/src/common/KM_WorkerThreadUtils.pas
++++ b/src/common/KM_WorkerThreadUtils.pas
+@@ -15,6 +15,36 @@ procedure AsyncSaveStreamsToFileAndFree(var aMainStream, aSubStream1, aSubStream
+ implementation
+ 
+ 
++{$IFDEF VITA}
++type
++  // Save writing on the worker thread, so autosaves don't freeze the game
++  TKMSaveStreamsJob = class(TKMWorkerJob)
++  public
++    Main, Sub1, Sub2: TKMemoryStream; // Sub1/Sub2 optional
++    FileName, Marker1, Marker2: string;
++    procedure Run; override;
++    destructor Destroy; override;
++  end;
++
++
++procedure TKMSaveStreamsJob.Run;
++begin
++  if Sub1 <> nil then Main.AppendStream(Sub1, Marker1);
++  if Sub2 <> nil then Main.AppendStream(Sub2, Marker2);
++  Main.SaveToFile(FileName);
++end;
++
++
++destructor TKMSaveStreamsJob.Destroy;
++begin
++  Sub1.Free;
++  Sub2.Free;
++  Main.Free;
++  inherited;
++end;
++{$ENDIF}
++
++
+ {$IF DEFINED(WDC) OR (FPC_FULLVERSION >= 30200)}
+ procedure AsyncSaveToFileAndFree(var aStream: TKMemoryStream; const aFileName: string; aWorkerThread: TKMWorkerThread);
+ var
+@@ -75,6 +105,7 @@ procedure AsyncSaveStreamsToFileAndFree(var aMainStream, aSubStream1, aSubStream
+   const aMarker1, aMarker2: string; aWorkerThread: TKMWorkerThread);
+ var
+   localSubStream1, localSubStream2, localMainStream: TKMemoryStream;
++  {$IFDEF VITA}job: TKMSaveStreamsJob;{$ENDIF}
+ begin
+   localMainStream := aMainStream;
+   localSubStream1 := aSubStream1;
+@@ -83,7 +114,7 @@ begin
+   aSubStream1 := nil; //So caller doesn't use it by mistake
+   aSubStream2 := nil; //So caller doesn't use it by mistake
+ 
+-  {$IFDEF WDC}
++  {$IF DEFINED(WDC)}
+     aWorkerThread.QueueWork(
+       procedure
+       begin
+@@ -97,6 +128,15 @@ begin
+           localMainStream.Free;
+         end;
+       end, 'SaveStreamsToFile ' + aMarker1 + ' ' + aMarker2);
++  {$ELSEIF DEFINED(VITA)}
++    job := TKMSaveStreamsJob.Create;
++    job.Main := localMainStream;
++    job.Sub1 := localSubStream1;
++    job.Sub2 := localSubStream2;
++    job.FileName := aFileName;
++    job.Marker1 := aMarker1;
++    job.Marker2 := aMarker2;
++    aWorkerThread.QueueJob(job);
+   {$ELSE}
+     try
+       localMainStream.AppendStream(localSubStream1, aMarker1);
 diff --git a/src/controls/KM_ControlsBase.pas b/src/controls/KM_ControlsBase.pas
 index 8241482..406b062 100644
 --- a/src/controls/KM_ControlsBase.pas
@@ -176,6 +473,83 @@ diff --git a/src/ext/pascalscript_submodule b/src/ext/pascalscript_submodule
 @@ -1 +1 @@
 -Subproject commit ce8590dd7b9cf48fd0e446731989603e09e239b8
 +Subproject commit ce8590dd7b9cf48fd0e446731989603e09e239b8-dirty
+diff --git a/src/game/KM_Game.pas b/src/game/KM_Game.pas
+index 3654e1f..38de8bf 100644
+--- a/src/game/KM_Game.pas
++++ b/src/game/KM_Game.pas
+@@ -1390,11 +1390,30 @@ begin
+ end;
+ 
+ 
++{$IFDEF VITA}
++type
++  TKMAutoSaveRenameJob = class(TKMWorkerJob)
++  public
++    IsMP: Boolean;
++    procedure Run; override;
++  end;
++
++procedure TKMAutoSaveRenameJob.Run;
++begin
++  DoAutoSaveRename(IsMP);
++end;
++{$ENDIF}
++
++
+ procedure TKMGame.AutoSave(aTimestamp: TDateTime);
+ {$IFDEF WDC}
+ var
+   localIsMultiPlayerOrSpec: Boolean;
+ {$ENDIF}
++{$IFDEF VITA}
++var
++  job: TKMAutoSaveRenameJob;
++{$ENDIF}
+ begin
+   Save(AUTOSAVE_SAVE_NAME, aTimestamp, fAutoSaveWorkerThreadHolder.Worker); //Save to temp file
+ 
+@@ -1407,7 +1426,14 @@ begin
+       DoAutoSaveRename(localIsMultiPlayerOrSpec);
+     end, 'AutoSaveRename');
+   {$ELSE}
++    {$IFDEF VITA}
++    // After the save itself, on the same background worker
++    job := TKMAutoSaveRenameJob.Create;
++    job.IsMP := fParams.IsMultiPlayerOrSpec;
++    fAutoSaveWorkerThreadHolder.Worker.QueueJob(job);
++    {$ELSE}
+     DoAutoSaveRename(fParams.IsMultiPlayerOrSpec);
++    {$ENDIF}
+   {$ENDIF}
+ end;
+ 
+diff --git a/src/gui/KM_InterfaceGamePlay.pas b/src/gui/KM_InterfaceGamePlay.pas
+index 133af89..57e7178 100644
+--- a/src/gui/KM_InterfaceGamePlay.pas
++++ b/src/gui/KM_InterfaceGamePlay.pas
+@@ -1086,7 +1086,7 @@ begin
+   Label_Pause1 := TKMLabel.Create(Panel_Pause, (Panel_Main.Width div 2), (Panel_Main.Height div 2),
+     gResTexts[TX_POPUP_PAUSE], fntAntiqua, taCenter);
+   Label_Pause2 := TKMLabel.Create(Panel_Pause, (Panel_Main.Width div 2), (Panel_Main.Height div 2) + 20,
+-    Format(gResTexts[TX_GAMEPLAY_PAUSE_INFO], ['"P"']), fntGrey, taCenter);
++    Format(gResTexts[TX_GAMEPLAY_PAUSE_INFO], [{$IFDEF VITA}'"SELECT"'{$ELSE}'"P"'{$ENDIF}]), fntGrey, taCenter);
+   Bevel_Pause.AnchorsStretch; // Anchor to all sides
+   Image_Pause.ImageCenter;
+   Label_Pause1.AnchorsCenter;
+diff --git a/src/gui/pages_common/KM_GUICommonOptions.pas b/src/gui/pages_common/KM_GUICommonOptions.pas
+index 8bf8f90..b4fce37 100644
+--- a/src/gui/pages_common/KM_GUICommonOptions.pas
++++ b/src/gui/pages_common/KM_GUICommonOptions.pas
+@@ -402,6 +402,9 @@ begin
+     Button_OptionsKeys := TKMButton.Create(Panel_Ctrl, 10, 77, 260, 30, gResTexts[TX_MENU_OPTIONS_KEYBIND], bsMenu);
+     Button_OptionsKeys.Anchors := [anLeft];
+     Button_OptionsKeys.OnClick := KeysClick;
++    {$IFDEF VITA}
++    Button_OptionsKeys.Hide; // keyboard bindings: no keyboard on the Vita
++    {$ENDIF}
+ end;
+ 
+ 
 diff --git a/src/hands/KM_HandLogistics.pas b/src/hands/KM_HandLogistics.pas
 index 3742777..df7f843 100644
 --- a/src/hands/KM_HandLogistics.pas
@@ -250,6 +624,27 @@ index f8b176a..d2b4cd9 100644
  
  const
    FONT_INFO: array [TKMFont] of TKMFontInfo = (
+diff --git a/src/res/KM_ResKeys.pas b/src/res/KM_ResKeys.pas
+index 13c043c..7eafac7 100644
+--- a/src/res/KM_ResKeys.pas
++++ b/src/res/KM_ResKeys.pas
+@@ -177,7 +177,16 @@ end;
+ 
+ function TKMResKeys.GetKeyNameById(aKeyFunc: TKMKeyFunction): string;
+ begin
++  {$IFDEF VITA}
++  // No keyboard on the Vita: name the button that does it, or nothing (hints drop the key)
++  case aKeyFunc of
++    kfPause:       Result := 'SELECT';
++    kfCenterAlert: Result := 'TRIANGLE';
++    else           Result := '';
++  end;
++  {$ELSE}
+   Result := GetKeyName(fKeys[aKeyFunc]);
++  {$ENDIF}
+ end;
+ 
+ 
 diff --git a/src/res/KM_ResSprites.pas b/src/res/KM_ResSprites.pas
 index 2913a78..9f50a0a 100644
 --- a/src/res/KM_ResSprites.pas

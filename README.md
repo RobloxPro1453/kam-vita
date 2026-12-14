@@ -1,57 +1,95 @@
-<p align="center"><img src="docs/img/banner.jpg" alt="KaM Remake for PS Vita" width="640"></p>
+<p align="center"><img src="docs/img/banner.jpg" alt="Knights and Merchants Remake (KaM Remake) running on the PlayStation Vita" width="640"></p>
+
+<h1 align="center">KaM Remake for PS Vita</h1>
 
 <p align="center">
-  <a href="../../actions/workflows/build.yml"><img src="../../actions/workflows/build.yml/badge.svg" alt="build"></a>
-  <img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0">
-  <img src="https://img.shields.io/badge/platform-PS%20Vita-003791" alt="PS Vita">
+  <b>Knights and Merchants Remake as a native PlayStation Vita homebrew game.</b><br>
+  Full single player, campaigns and tutorials. Touch screen, physical buttons, rear touch pad, music and sound.
 </p>
 
-An unofficial port of **[KaM Remake](https://www.kamremake.com)** (Knights and Merchants Remake) to the
-PlayStation Vita. Native ARM build, vitaGL rendering, touch and buttons, music and sound.
+<p align="center">
+  <a href="../../actions/workflows/build.yml"><img src="../../actions/workflows/build.yml/badge.svg" alt="build status"></a>
+  <a href="../../releases"><img src="https://img.shields.io/badge/download-VPK-003791" alt="download VPK"></a>
+  <img src="https://img.shields.io/badge/platform-PS%20Vita%20%7C%20PS%20TV-003791" alt="PS Vita, PS TV">
+  <img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0">
+</p>
+
+---
+
+**KaM Remake** is the community remake of the classic castle-building strategy game
+*Knights and Merchants* (1998). This project ports it to the Vita: the Pascal engine is compiled to
+native ARM code with Free Pascal, drawn with vitaGL, and wrapped in controls made for the handheld.
 
 | Main menu | Single player |
 | :---: | :---: |
-| ![menu](docs/img/menu.jpg) | ![single player](docs/img/single-player.jpg) |
+| ![KaM Remake main menu on PS Vita](docs/img/menu.jpg) | ![KaM Remake single player map list on PS Vita](docs/img/single-player.jpg) |
 | **In game** | **Build menu** |
-| ![in game](docs/img/in-game.jpg) | ![build menu](docs/img/build-menu.jpg) |
+| ![KaM Remake gameplay on PS Vita](docs/img/in-game.jpg) | ![KaM Remake build menu on PS Vita](docs/img/build-menu.jpg) |
 
-<sub>Screenshots from Vita3K, 960×544.</sub>
+<sub>Screenshots at the Vita's native 960×544.</sub>
+
+## Features
+
+- **Native speed**: ARM build at up to 444 MHz, batched OpenGL drawing, C zlib for loading and saving,
+  saves written on a background thread (no autosave hitch).
+- **Made for the Vita**: boot screen with progress, Vita button names in the game's hints,
+  game cursor driven by the right stick or the rear touch pad, D-pad walks through menu buttons.
+- **Full game**: single player maps, campaigns, tutorials, music and sound effects, every language of KaM Remake.
+- **Your data stays yours**: no game data is included or downloaded.
 
 ## Install
 
-You need a hacked Vita (HENkaku / Ensō), VitaShell, and **your own copy of the game data**.
+You need a hacked Vita or PS TV (HENkaku / h-encore / Ensō), VitaShell, and **your own copy of the game**.
 
 1. Download `kamvita.vpk` from [Releases](../../releases) (or the latest [build artifact](../../actions)).
-2. Game data: install [KaM Remake](https://www.kamremake.com/download/) on a PC, with the original
-   *Knights and Merchants* data it asks for. Copy the KaM Remake folder to `ux0:data/kamremake/`.
-3. `ur0:data/libshacccg.suprx` must exist (the shader compiler, extract it with
-   [ShaRKBR33D](https://github.com/Rinnegatamante/ShaRKBR33D)).
+2. Game data: install [KaM Remake](https://www.kamremake.com/download/) on a PC, together with the original
+   *Knights and Merchants* data it asks for. Copy the whole KaM Remake folder to `ux0:data/kamremake/`.
+3. `ur0:data/libshacccg.suprx` must exist (the shader compiler). Extract it with
+   [ShaRKBR33D](https://github.com/Rinnegatamante/ShaRKBR33D) if you don't have it.
 4. Install the VPK with VitaShell and start **KaM Remake** from the LiveArea.
 
 ## Controls
 
-| Input | Action |
-| --- | --- |
-| Touch | tap = click, long press / two-finger tap = right click, drag = pan, pinch = zoom |
-| Left stick / D-pad | scroll the map |
-| Right stick | mouse cursor (hover shows the house / road preview) |
-| ✕ / ◯ | left / right mouse button |
-| L / R | zoom out / in |
-| Start / □ | menu, back |
-| △ | jump to last alert |
-| Select | pause |
+### In game
+
+| Button | Action |
+| :---: | --- |
+| <img src="docs/img/buttons/lstick.svg" height="24" alt="Left stick"> | Scroll the map |
+| <img src="docs/img/buttons/l.svg" height="24" alt="L"> + <img src="docs/img/buttons/lstick.svg" height="24" alt="Left stick"> | Zoom (hold L, push up = closer) |
+| <img src="docs/img/buttons/rstick.svg" height="24" alt="Right stick"> | Move the cursor (house and road previews follow it) |
+| <img src="docs/img/buttons/cross.svg" height="24" alt="Cross"> | Select, build, press buttons (left click) |
+| <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Order: walk, attack (right click). Hold R and turn the right stick to choose the facing |
+| <img src="docs/img/buttons/circle.svg" height="24" alt="Circle"> | Quick order (right click) |
+| <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> | Jump between the side panel buttons |
+| <img src="docs/img/buttons/triangle.svg" height="24" alt="Triangle"> | Go to the last alert |
+| <img src="docs/img/buttons/start.svg" height="24" alt="Start"> <img src="docs/img/buttons/square.svg" height="24" alt="Square"> | Game menu, back |
+| <img src="docs/img/buttons/select.svg" height="24" alt="Select"> | Pause |
+| <img src="docs/img/buttons/touch.svg" height="24" alt="Touch screen"> | Tap = click, long press or two-finger tap = order, drag = scroll, pinch = zoom |
+| <img src="docs/img/buttons/rear.svg" height="24" alt="Rear touch pad"> | Slide to move the cursor, like a laptop touch pad |
+
+While an order is held the map stays still, so the facing arrow stays on its target.
+
+### Menus
+
+| Button | Action |
+| :---: | --- |
+| <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> | Jump to the next button in that direction |
+| <img src="docs/img/buttons/lstick.svg" height="24" alt="Left stick"> <img src="docs/img/buttons/rstick.svg" height="24" alt="Right stick"> | Move the cursor |
+| <img src="docs/img/buttons/cross.svg" height="24" alt="Cross"> | Press |
+| <img src="docs/img/buttons/l.svg" height="24" alt="L"> <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Scroll lists |
+| <img src="docs/img/buttons/start.svg" height="24" alt="Start"> <img src="docs/img/buttons/square.svg" height="24" alt="Square"> | Back |
 
 ## Settings
 
-`ux0:data/kamremake/vita.cfg` is created on first start:
+`ux0:data/kamremake/vita.cfg` is created on first start. Edit it with VitaShell and restart the game.
 
 ```ini
-fps=30    # 20..60, lower = longer battery
-cpu=333   # 333 or 444 MHz
-gpu=166   # 166 or 222 MHz
+fps=30    # 20..60, lower = longer battery life
+cpu=444   # 333 or 444 MHz in game (menus and loading always use 444)
+gpu=222   # 166 or 222 MHz
 ```
 
-## Build
+## Build from source
 
 CI ([build.yml](.github/workflows/build.yml)) builds the VPK on every push. Locally, inside the
 `vitasdk/vitasdk` Docker image (with `fpc`, `git`, `patch`, `curl`):
@@ -62,7 +100,7 @@ scripts/fetch-deps.sh    # engine sources at pinned commits + our patches, into 
 port/kam/build.sh        # -> port/kam/out/kamvita.vpk
 ```
 
-Windows scripts (`port/kam/*.ps1`) and the port notes are in [docs/ROADMAP.md](docs/ROADMAP.md).
+Windows scripts (`port/kam/*.ps1`) and the porting notes are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## How it works
 
@@ -70,8 +108,8 @@ Windows scripts (`port/kam/*.ps1`) and the port notes are in [docs/ROADMAP.md](d
 | --- | --- |
 | Engine | [kam-remake-android](https://github.com/Vadim170/kam-remake-android) (KaM Remake r16397 with Android changes), patched in [`port/kam/patches`](port/kam/patches) |
 | Pascal compiler | Free Pascal 3.2.4 + [drl-vita](https://github.com/xob0t/drl-vita)'s Vita patch + [`port/fpc`](port/fpc) |
-| Vita runtime | [`port/rt`](port/rt): heap, threads, files, time for the FPC embedded RTL |
-| Host | [`port/kam`](port/kam): vitaGL setup, input, cursor, music (minimp3 / vorbis), power settings |
+| Vita runtime | [`port/rt`](port/rt): heap, threads, files and time for the FPC embedded RTL |
+| Host | [`port/kam`](port/kam): vitaGL setup, draw batching, input, cursor, boot screen, music (minimp3 / vorbis), clocks |
 
 ## Credits and licenses
 
@@ -82,9 +120,12 @@ Windows scripts (`port/kam/*.ps1`) and the port notes are in [docs/ROADMAP.md](d
 - [vitaGL](https://github.com/Rinnegatamante/vitaGL), [VitaSDK](https://vitasdk.org),
   [Free Pascal](https://www.freepascal.org), [Lazarus LazUtils](https://www.lazarus-ide.org),
   [PascalScript](https://github.com/remobjects/pascalscript), [minimp3](https://github.com/lieff/minimp3),
-  OpenAL Soft, libogg / libvorbis.
+  OpenAL Soft, libogg / libvorbis, zlib.
+- Button glyphs in [`docs/img/buttons`](docs/img/buttons) are drawn for this project
+  ([make_buttons.py](docs/img/buttons/make_buttons.py)).
 
 This port is released under the [GNU AGPL-3.0](LICENSE), the license of KaM Remake.
 
-*Knights and Merchants* is a trademark of its owners. This project is not affiliated with them,
-with the KaM Remake team or with Sony. **No game data is included**: you need your own copy of the game.
+*Knights and Merchants* is a trademark of its owners. PlayStation and PS Vita are trademarks of
+Sony Interactive Entertainment. This project is not affiliated with them or with the KaM Remake team.
+**No game data is included**: you need your own copy of the game.

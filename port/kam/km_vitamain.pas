@@ -39,6 +39,8 @@ type
   end;
 
 function vr_gl_init(aW, aH: LongInt): LongInt; cdecl; external name 'vr_gl_init';
+procedure vr_splash_begin(aTotal: LongInt); cdecl; external name 'vr_splash_begin';
+procedure vr_splash_end; cdecl; external name 'vr_splash_end';
 procedure vr_gl_swap; cdecl; external name 'vr_gl_swap';
 procedure vr_input_poll(out aIn: TVrInput); cdecl; external name 'vr_input_poll';
 function vr_mem_used: PtrUInt; cdecl; external name 'vr_mem_used';
@@ -63,6 +65,7 @@ const
   BTN_LTRIGGER = $0100; BTN_RTRIGGER = $0200; BTN_L1 = $0400; BTN_R1 = $0800;
   BTN_TRIANGLE = $1000; BTN_CIRCLE = $2000; BTN_CROSS = $4000; BTN_SQUARE = $8000;
   STICK_DEAD = 32;       // analog stick dead zone (center is 128)
+  SPLASH_STEPS = 9;    // engine loading steps during kam_init (the log prints the real count)
   SCROLL_SPEED = 10;     // map scroll, virtual pixels per frame at full stick
   ZOOM_STEP = 1.02;      // zoom factor per frame while L/R is held
   CURSOR_SPEED = 16;     // cursor, virtual pixels per frame at full right stick
@@ -382,23 +385,43 @@ begin
 
   HandleRearPad(aIn);
   MouseButton(aIn, BTN_CROSS, MOUSE_LEFT);
-  MouseButton(aIn, BTN_CIRCLE, MOUSE_RIGHT);
+  // In game R is the main order button: the right thumb stays on the stick to turn the
+  // direction arrow while R is held. Circle does the same for quick orders.
+  if aMenu then
+    MouseButton(aIn, BTN_CIRCLE, MOUSE_RIGHT)
+  else
+    MouseButton(aIn, BTN_CIRCLE or BTN_RTRIGGER or BTN_R1, MOUSE_RIGHT);
 end;
 
-// Physical buttons: left stick scrolls the map, D-pad walks the sidebar buttons, L/R zoom,
-// right stick / rear touch pad + Cross / Circle = mouse,
-// Start / Square = Escape (menu, back), Triangle = go to the last alert, Select = pause
+// In game:
+//   left stick = scroll the map, L held + left stick up/down = zoom (pinch works too),
+//   right stick / rear touch pad = cursor, Cross = left click (select, build),
+//   R or Circle = right click (order; hold and turn the right stick for the facing),
+//   D-pad = walk the sidebar buttons, Triangle = go to the last alert,
+//   Start / Square = menu / back, Select = pause.
+// While an order is held the view stays put, so the direction arrow stays on its target.
 procedure HandleButtons(const aIn: TVrInput);
+const
+  ORDER_BTNS = BTN_CIRCLE or BTN_RTRIGGER or BTN_R1;
 var
   vp: TKMViewport;
   dx, dy: Single;
   pos: TKMPointF;
+  ordering: Boolean;
 begin
   vp := GameViewport;
-  if (vp <> nil) and (kam_text_input_active = 0) then
+  ordering := (vp <> nil) and (aIn.Buttons and ORDER_BTNS <> 0);
+  if (vp <> nil) and (kam_text_input_active = 0) and not ordering then
   begin
     dx := Axis(aIn.LX);
     dy := Axis(aIn.LY);
+    if aIn.Buttons and (BTN_LTRIGGER or BTN_L1) <> 0 then
+    begin
+      // Zoom: push up = closer
+      if dy <> 0 then
+        vp.Zoom := vp.Zoom * Power(ZOOM_STEP, -dy * Abs(dy) * 2);
+    end
+    else
     if (dx <> 0) or (dy <> 0) then
     begin
       // SCROLL_SPEED screen pixels per frame at full tilt, whatever the zoom
@@ -407,13 +430,14 @@ begin
       pos.Y := pos.Y + dy * SCROLL_SPEED / (CELL_SIZE_PX * vp.Zoom);
       vp.Position := pos;
     end;
-
-    if aIn.Buttons and (BTN_LTRIGGER or BTN_L1) <> 0 then vp.Zoom := vp.Zoom / ZOOM_STEP;
-    if aIn.Buttons and (BTN_RTRIGGER or BTN_R1) <> 0 then vp.Zoom := vp.Zoom * ZOOM_STEP;
   end;
 
   HandleNavButtons(aIn, vp = nil);
   HandleCursor(aIn, vp = nil);
+  // kam_mouse clears this each call, so set it after the cursor update: no edge scrolling
+  // while an order is held
+  if ordering then
+    IGNORE_MOUSE_SCROLLING := True;
 
   if Pressed(aIn, BTN_START) or Pressed(aIn, BTN_SQUARE) then
     kam_back;
@@ -582,15 +606,18 @@ begin
   sl := TStringList.Create;
   try
     if FileExists(DATA_DIR + CONFIG_FILE) then
-      sl.LoadFromFile(DATA_DIR + CONFIG_FILE)
-    else
+      sl.LoadFromFile(DATA_DIR + CONFIG_FILE);
+    // Version 2: full clocks in game by default (rendering is CPU bound; battles need it)
+    if sl.Values['version'] <> '2' then
     begin
+      sl.Clear;
       sl.Add('# KaM Remake Vita settings (edit with VitaShell, restart the game)');
+      sl.Add('version=2');
       sl.Add('# fps: 30 = saves battery, 60 = smoothest');
       sl.Add('fps=30');
-      sl.Add('# cpu: 333 or 444 MHz, gpu: 166 or 222 MHz (higher = faster, drains the battery)');
-      sl.Add('cpu=333');
-      sl.Add('gpu=166');
+      sl.Add('# cpu: 333 or 444 MHz, gpu: 166 or 222 MHz (lower = longer battery life)');
+      sl.Add('cpu=444');
+      sl.Add('gpu=222');
       try
         sl.SaveToFile(DATA_DIR + CONFIG_FILE);
       except
@@ -599,8 +626,8 @@ begin
     gFpsCap := StrToIntDef(sl.Values['fps'], 30);
     if gFpsCap < 20 then gFpsCap := 20;
     if gFpsCap > 60 then gFpsCap := 60;
-    cpu := StrToIntDef(sl.Values['cpu'], 333);
-    gpu := StrToIntDef(sl.Values['gpu'], 166);
+    cpu := StrToIntDef(sl.Values['cpu'], 444);
+    gpu := StrToIntDef(sl.Values['gpu'], 222);
     if cpu >= 444 then cpu := 444 else cpu := 333;
     if gpu >= 222 then gpu := 222 else gpu := 166;
   finally
@@ -630,11 +657,13 @@ begin
   LoadConfig;
 
   kam_set_callbacks(@CALLBACKS);
+  vr_splash_begin(SPLASH_STEPS);
   if kam_init(DATA_DIR, VIRT_W, VIRT_H) = 0 then
   begin
     LogLine('[kam] kam_init failed');
     Exit;
   end;
+  vr_splash_end;
   LogLine('[kam] engine started');
 
   gShots := FileExists(DATA_DIR + 'dbg_shots.txt');
