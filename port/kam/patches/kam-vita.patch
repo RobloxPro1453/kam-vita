@@ -560,20 +560,21 @@ index 3654e1f..38de8bf 100644
  end;
  
 diff --git a/src/gui/KM_InterfaceGamePlay.pas b/src/gui/KM_InterfaceGamePlay.pas
-index 133af89..4934a14 100644
+index 133af89..d441d18 100644
 --- a/src/gui/KM_InterfaceGamePlay.pas
 +++ b/src/gui/KM_InterfaceGamePlay.pas
-@@ -387,6 +387,9 @@ type
+@@ -387,6 +387,10 @@ type
      function IsFullScreenPageVisible: Boolean;
      property SidebarScrollMax: Integer read fSidebarScrollMax;
      {$ENDIF}
 +    {$IFDEF VITA}
 +    procedure SetSidebarSlide(aSlide: Integer);
++    property VitaBuild: TKMGUIGameBuild read fGuiGameBuild;
 +    {$ENDIF}
      procedure SyncUI(aMoveViewport: Boolean = True); override;
      procedure UpdateHotkeys; override;
      procedure UpdateState(aGlobalTickCount: Cardinal); override;
-@@ -999,8 +1002,9 @@ begin
+@@ -999,8 +1003,9 @@ begin
    showSwords := (Panel_Main.Height >= PANEL_MIN_HEIGHT);
    Sidebar_Middle.Visible := showSwords;
  
@@ -584,7 +585,7 @@ index 133af89..4934a14 100644
  
    Panel_Stats_Background.Left := -Panel_Stats.Left;
    Panel_Stats_Background.Top := -Panel_Stats.Top;
-@@ -1047,6 +1051,30 @@ begin
+@@ -1047,6 +1052,30 @@ begin
  end;
  
  
@@ -615,7 +616,7 @@ index 133af89..4934a14 100644
  procedure TKMGamePlayInterface.ScrollSidebar(aDelta: Integer);
  begin
    if fSidebarScrollMax = 0 then Exit;
-@@ -1066,7 +1094,8 @@ end;
+@@ -1066,7 +1095,8 @@ end;
  function TKMGamePlayInterface.IsOverScrollableSidebar(X, Y: Integer): Boolean;
  
  begin
@@ -625,7 +626,7 @@ index 133af89..4934a14 100644
              and not ((X >= MinimapView.AbsLeft) and (X < MinimapView.AbsLeft + MinimapView.Width)
                       and (Y >= MinimapView.AbsTop) and (Y < MinimapView.AbsTop + MinimapView.Height));
  end;
-@@ -1086,7 +1115,7 @@ begin
+@@ -1086,7 +1116,7 @@ begin
    Label_Pause1 := TKMLabel.Create(Panel_Pause, (Panel_Main.Width div 2), (Panel_Main.Height div 2),
      gResTexts[TX_POPUP_PAUSE], fntAntiqua, taCenter);
    Label_Pause2 := TKMLabel.Create(Panel_Pause, (Panel_Main.Width div 2), (Panel_Main.Height div 2) + 20,
@@ -634,7 +635,7 @@ index 133af89..4934a14 100644
    Bevel_Pause.AnchorsStretch; // Anchor to all sides
    Image_Pause.ImageCenter;
    Label_Pause1.AnchorsCenter;
-@@ -3339,6 +3368,10 @@ begin
+@@ -3339,6 +3369,10 @@ begin
    // Don't render toolbar when SAVE_MAP_TO_FBO is set
    if SAVE_MAP_TO_FBO_RENDER then Exit(0);
  
@@ -706,6 +707,81 @@ index 8bf8f90..33503ff 100644
 +    {$IFDEF VITA}
 +    Button_OptionsKeys.Hide; // keyboard bindings: no keyboard on the Vita
 +    {$ENDIF}
+ end;
+ 
+ 
+diff --git a/src/gui/pages_game/KM_GUIGameBuild.pas b/src/gui/pages_game/KM_GUIGameBuild.pas
+index 0e749ca..6f5eb23 100644
+--- a/src/gui/pages_game/KM_GUIGameBuild.pas
++++ b/src/gui/pages_game/KM_GUIGameBuild.pas
+@@ -35,6 +35,12 @@ type
+     function Visible: Boolean;
+     procedure UpdateHotkeys;
+     procedure UpdateState;
++    {$IFDEF VITA}
++    // Vita build wheel: 0 road, 1 field, 2 wine, 3 erase, 4.. houses in the GUI order
++    function VitaCount: Integer;
++    function VitaButton(aIndex: Integer): TKMButtonFlat;
++    procedure VitaPress(aIndex: Integer);
++    {$ENDIF}
+   end;
+ 
+ 
+@@ -183,6 +189,41 @@ begin
+ end;
+ 
+ 
++{$IFDEF VITA}
++function TKMGUIGameBuild.VitaCount: Integer;
++begin
++  Result := 4 + GUI_HOUSE_COUNT;
++end;
++
++
++function TKMGUIGameBuild.VitaButton(aIndex: Integer): TKMButtonFlat;
++begin
++  case aIndex of
++    0: Result := Button_BuildRoad;
++    1: Result := Button_BuildField;
++    2: Result := Button_BuildWine;
++    3: Result := Button_BuildCancel;
++  else
++    Result := Button_Build[aIndex - 3];
++  end;
++end;
++
++
++procedure TKMGUIGameBuild.VitaPress(aIndex: Integer);
++begin
++  case aIndex of
++    0: PlanRoad;
++    1: PlanField;
++    2: PlanWine;
++    3: ErasePlan;
++  else
++    if Button_Build[aIndex - 3].Enabled then
++      Build_ButtonClick(Button_Build[aIndex - 3]);
++  end;
++end;
++{$ENDIF}
++
++
+ function TKMGUIGameBuild.Visible: Boolean;
+ begin
+   Result := Panel_Build.Visible;
+diff --git a/src/gui/pages_menu/KM_GUIMenuLoad.pas b/src/gui/pages_menu/KM_GUIMenuLoad.pas
+index 928d4fd..414352d 100644
+--- a/src/gui/pages_menu/KM_GUIMenuLoad.pas
++++ b/src/gui/pages_menu/KM_GUIMenuLoad.pas
+@@ -467,7 +467,11 @@ begin
+   //Scan should be terminated, it is no longer needed
+   fSaves.TerminateScan;
+ 
++  {$IFDEF VITA}
++  fOnPageChange(gpMainMenu); // the Vita main menu opens Load directly
++  {$ELSE}
+   fOnPageChange(gpSinglePlayer);
++  {$ENDIF}
  end;
  
  
@@ -847,6 +923,54 @@ index 6a6150f..bb114ed 100644
    Panel_MainMenu.Show;
  end;
  
+diff --git a/src/gui/pages_menu/KM_GUIMenuSinglePlayer.pas b/src/gui/pages_menu/KM_GUIMenuSinglePlayer.pas
+index acf2872..b76aeeb 100644
+--- a/src/gui/pages_menu/KM_GUIMenuSinglePlayer.pas
++++ b/src/gui/pages_menu/KM_GUIMenuSinglePlayer.pas
+@@ -15,6 +15,9 @@ type
+ 
+     procedure ButtonClick(Sender: TObject);
+     procedure BackClick(Sender: TObject);
++    {$IFDEF VITA}
++    procedure VitaRow(aButton: TKMButton; aRow: Integer);
++    {$ENDIF}
+   protected
+     Panel_SinglePlayer: TKMPanel;
+       Panel_SPButtons: TKMPanel;
+@@ -68,7 +71,33 @@ begin
+       Button_SP_Single.OnClick := ButtonClick;
+       Button_SP_Load.OnClick   := ButtonClick;
+       Button_SP_Back.OnClick   := BackClick;
++
++  {$IFDEF VITA}
++  // Same console layout as the Vita main menu: big buttons, campaigns first, no gaps.
++  // Load lives on the main menu; Circle is back, but the Back button stays for touch.
++  Panel_SPButtons.Left := 307;
++  Panel_SPButtons.Top := 322;
++  Panel_SPButtons.Width := 410;
++  Panel_SPButtons.Height := 420;
++  Button_SP_Load.Hide;
++  VitaRow(Button_SP_Camp, 0);
++  VitaRow(Button_SP_Single, 1);
++  VitaRow(Button_SP_Tutor, 2);
++  VitaRow(Button_SP_Fight, 3);
++  VitaRow(Button_SP_Back, 5);
++  {$ENDIF}
++end;
++
++
++{$IFDEF VITA}
++procedure TKMMenuSinglePlayer.VitaRow(aButton: TKMButton; aRow: Integer);
++begin
++  aButton.Left := 0;
++  aButton.Width := 410;
++  aButton.Top := aRow * 54;
++  aButton.Height := 44;
+ end;
++{$ENDIF}
+ 
+ 
+ procedure TKMMenuSinglePlayer.BackClick(Sender: TObject);
 diff --git a/src/hands/KM_HandLogistics.pas b/src/hands/KM_HandLogistics.pas
 index 3742777..df7f843 100644
 --- a/src/hands/KM_HandLogistics.pas

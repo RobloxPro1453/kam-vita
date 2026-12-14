@@ -17,7 +17,7 @@ uses
   KM_GameApp, KM_InterfaceGame, KM_Viewport, KM_ResKeys, KM_ResTypes,
   KM_System, KM_Resource, KM_ResSprites, KM_Controls, KM_Game, KM_InterfaceGamePlay,
   KM_ControlsList, KM_ControlsTrackBar, KM_Cursor, KM_RenderUI, KM_ResFonts, KM_ResSound, KM_Sound,
-  KM_GameSettings, KM_ResTexts, KM_HandsCollection, LCLType;
+  KM_GameSettings, KM_ResTexts, KM_HandsCollection, KM_GUIGameBuild, KM_ControlsBase, LCLType;
 
 const
   // Menus: virtual screen 720 px high (menus need at least 1024x720), same aspect as the 960x544 display.
@@ -127,6 +127,11 @@ var
   gSidebarPinned: Boolean;
   gSidebarShowAt: Int64;
   gLastSel: Pointer;
+
+  // Build wheel
+  gWheel: Boolean;
+  gWheelSel, gWheelLastSel: Integer;
+  gWheelItems: array of Integer;   // VitaButton indexes on the ring
 
   // ux0:data/kamremake/vita.cfg
   gFpsCap: Integer;     // frame rate limit (30 saves battery, 60 = smoothest)
@@ -838,6 +843,144 @@ begin
   end;
 end;
 
+// ---- Build wheel: hold L and push the right stick (houses on a ring), or L + D-pad for the tools
+// (up road, left field, right vineyard, down erase). Release L to pick; the house then follows the
+// stick cursor for placement. No side panel needed. ----
+
+function BuildGui: TKMGUIGameBuild;
+begin
+  Result := nil;
+  if gInGame and (gGame <> nil) and (gGame.GamePlayInterface <> nil)
+  and (gGameApp.ActiveInterface = gGame.GamePlayInterface) then
+    Result := gGame.GamePlayInterface.VitaBuild;
+end;
+
+function HandleWheel(const aIn: TVrInput): Boolean;
+var
+  gui: TKMGUIGameBuild;
+  I, n: Integer;
+  ax, ay, a: Single;
+  lHeld: Boolean;
+begin
+  Result := False;
+  gui := BuildGui;
+  lHeld := aIn.Buttons and (BTN_LTRIGGER or BTN_L1) <> 0;
+  if (gui = nil) or (kam_text_input_active <> 0) then
+  begin
+    gWheel := False;
+    Exit;
+  end;
+  ax := (aIn.RX - 128) / 127;
+  ay := (aIn.RY - 128) / 127;
+
+  if not gWheel then
+  begin
+    if not lHeld or not ((Hypot(ax, ay) > 0.5) or (aIn.Buttons and (BTN_UP or BTN_DOWN or BTN_LEFT or BTN_RIGHT) <> 0)) then
+      Exit;
+    // Open: the houses this player may build now
+    gWheel := True;
+    gWheelSel := -1;
+    SetLength(gWheelItems, 0);
+    for I := 4 to gui.VitaCount - 1 do
+      if gui.VitaButton(I).Enabled and (gui.VitaButton(I).TexID <> 0) then
+      begin
+        SetLength(gWheelItems, Length(gWheelItems) + 1);
+        gWheelItems[High(gWheelItems)] := I;
+      end;
+  end;
+
+  if not lHeld then
+  begin
+    gWheel := False;
+    if gWheelSel >= 0 then
+    begin
+      gui.VitaPress(gWheelSel);
+      gSoundPlayer.Play(sfxnButtonClick);
+      gMode := imStick;
+      SendMouse(TOUCH_MOVE, MOUSE_LEFT, gCursorX, gCursorY);
+    end;
+    Exit(True);
+  end;
+
+  // Pick
+  n := Length(gWheelItems);
+  if (n > 0) and (Hypot(ax, ay) > 0.5) then
+  begin
+    a := ArcTan2(ax, -ay); // 0 = up, clockwise
+    if a < 0 then a := a + 2 * Pi;
+    gWheelSel := gWheelItems[Round(a / (2 * Pi) * n) mod n];
+  end;
+  if aIn.Buttons and BTN_UP <> 0 then gWheelSel := 0;
+  if aIn.Buttons and BTN_LEFT <> 0 then gWheelSel := 1;
+  if aIn.Buttons and BTN_RIGHT <> 0 then gWheelSel := 2;
+  if aIn.Buttons and BTN_DOWN <> 0 then gWheelSel := 3;
+  if Pressed(aIn, BTN_CIRCLE) then
+  begin
+    gWheelSel := -1;
+    gWheel := False;
+  end;
+  if gWheelSel <> gWheelLastSel then
+  begin
+    if gWheelSel >= 0 then gSoundPlayer.Play(sfxnButtonClick, 0.3);
+    gWheelLastSel := gWheelSel;
+  end;
+  Result := True;
+end;
+
+procedure DrawWheel;
+var
+  gui: TKMGUIGameBuild;
+  I, n, idx, x, y, cx, cy, s: Integer;
+  r, a: Single;
+  b: TKMButtonFlat;
+  name: UnicodeString;
+
+  procedure Slot(aIndex, aX, aY: Integer);
+  var
+    bt: TKMButtonFlat;
+    sz: Integer;
+  begin
+    bt := gui.VitaButton(aIndex);
+    sz := IfThen(aIndex = gWheelSel, 52, 42);
+    TKMRenderUI.WriteShape(aX - sz div 2, aY - sz div 2, sz, sz, $E0283038, $FF000000);
+    TKMRenderUI.WritePicture(aX - 17, aY - 17, 34, 34, [], rxGui, bt.TexID);
+    if aIndex = gWheelSel then
+      TKMRenderUI.WriteOutline(aX - sz div 2 - 2, aY - sz div 2 - 2, sz + 4, sz + 4, 3, $FF40C8FF);
+  end;
+
+begin
+  gui := BuildGui;
+  if gui = nil then Exit;
+  cx := gVirtW div 2;
+  cy := gVirtH div 2;
+  r := Min(gVirtW, gVirtH) * 0.38;
+  TKMRenderUI.WriteShape(0, 0, gVirtW, gVirtH, $70000000);
+  TKMRenderUI.WriteCircle(cx, cy, 70, $C0101418);
+  n := Length(gWheelItems);
+  for I := 0 to n - 1 do
+  begin
+    a := I / n * 2 * Pi;
+    x := cx + Round(r * Sin(a));
+    y := cy - Round(r * Cos(a));
+    Slot(gWheelItems[I], x, y);
+  end;
+  // Tools on the D-pad cross
+  s := 44;
+  Slot(0, cx, cy - s);
+  Slot(1, cx - s, cy);
+  Slot(2, cx + s, cy);
+  Slot(3, cx, cy + s);
+  // Name of the pick, above the wheel
+  if gWheelSel >= 0 then
+  begin
+    b := gui.VitaButton(gWheelSel);
+    name := b.Hint;
+    idx := Pos('[', name);
+    if idx > 0 then name := Trim(Copy(name, 1, idx - 1));
+    TKMRenderUI.WriteText(cx - 300, cy - Round(r) - 62, 600, name, fntOutline, taCenter, $FFFFFFFF);
+  end;
+end;
+
 // Circle: cancel / back. In game: leaves build mode first (right click), then closes open
 // panels one by one (the engine's Esc), never opens anything.
 procedure CircleBack;
@@ -886,6 +1029,10 @@ begin
       vp.Position := pos;
     end;
   end;
+
+  // The build wheel owns the right stick, the D-pad and Circle while it is open
+  if (vp <> nil) and HandleWheel(aIn) then
+    Exit;
 
   // In game the world cursor leaves focus mode the moment the right stick moves; in menus the
   // right stick is a free cursor for anything the focus can't reach
@@ -1172,7 +1319,7 @@ begin
       Add('x', Tr('Select', 'Se'#$E7));
       Add('R', Tr('Order', 'Emir'));
       Add('o', Tr('Cancel', #$130'ptal'));
-      Add('s', Tr('Build', #$130'n'#$15F'a'));
+      Add('L', Tr('+ stick: Build', '+ analog: '#$130'n'#$15F'a'));
       Add('t', Tr('Alert', 'Uyar'#$131));
       Add('S', Tr('Panel', 'Panel'));
     end;
@@ -1415,6 +1562,9 @@ begin
       DrawFocusRing(dt);
     if (not gInGame and (Length(NavTargets) > 0)) or (gInGame and ((gMode = imFocus) or (vr_time_us < gHintUntil))) then
       DrawButtonBar(gInGame);
+    if gWheel then
+      DrawWheel
+    else
     if gMode = imStick then
       DrawCursor;
     // Debug: screenshots of the first seconds (ux0:data/kamremake/shot_N.bmp) when dbg_shots.txt exists

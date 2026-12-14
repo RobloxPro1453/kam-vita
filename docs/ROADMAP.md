@@ -263,7 +263,15 @@ Full plan and the owner's feedback: [VITA_UX.md](VITA_UX.md).
       of the frame rate in force.
 - [x] Main menu (Vita): Continue (newest single player save, one press) on top, Load Game one press away,
       bigger buttons, map editor / replays / version + OpenGL label hidden.
-- [ ] Menu shell: L/R tabs, 960x544 layouts for the other pages
+- [x] Build wheel (round 10): hold L + right stick = ring of the houses this player may build
+      (`TKMGUIGameBuild.VitaButton/VitaPress`), L + D-pad = road / field / vineyard / erase in the centre,
+      release L to pick, Circle cancels; the name of the pick is shown; no side panel needed.
+- [x] Single player page in the console layout (campaigns first, big buttons); Load's Back returns to the
+      main menu (Load moved there).
+- [ ] Menu shell: L/R tabs, console layouts for options / campaign / map list pages
+- [ ] Engine mouse hover stays on the button under the start position in menus (darker button next to
+      the focus): check how `kam_mouse` moves update `CtrlOver`
+- [ ] Boot: sprite atlas cache, sliced texture uploads, late campaign scan
 - [ ] In-game: build wheel (hold L), context panel, top resource strip, cursor magnetism on units
 - [ ] Boot: atlas cache, sliced texture uploads, late campaign scan
 - [ ] Polish: transitions, PC wording audit, suspend / resume, LiveArea
