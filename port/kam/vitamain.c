@@ -939,6 +939,31 @@ void vr_sleep_us(int us)
         sceKernelDelayThread(us);
 }
 
+/* Sleeps up to us microseconds in 4 ms slices and wakes early when a button, a stick or a touch
+   changes, so the first input after an idle (15 fps) spell is not held back by the frame cap. */
+void vr_sleep_input_us(int us)
+{
+    SceCtrlData c0, c;
+    SceTouchData t;
+    if (us <= 0)
+        return;
+    sceCtrlPeekBufferPositive(0, &c0, 1);
+    while (us > 0) {
+        int slice = us < 4000 ? us : 4000;
+        sceKernelDelayThread(slice);
+        us -= slice;
+        if (sceCtrlPeekBufferPositive(0, &c, 1) > 0) {
+            if (c.buttons != c0.buttons || abs((int)c.lx - 128) > 40 || abs((int)c.ly - 128) > 40
+                || abs((int)c.rx - 128) > 40 || abs((int)c.ry - 128) > 40)
+                return;
+        }
+        if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) > 0 && t.reportNum > 0)
+            return;
+        if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &t, 1) > 0 && t.reportNum > 0)
+            return;
+    }
+}
+
 /* Starts vitaGL. vw x vh is the virtual screen the engine renders to. */
 int vr_gl_init(int vw, int vh)
 {
@@ -1203,6 +1228,7 @@ typedef struct {
     int lx, ly, rx, ry;
     int back_touches; /* rear touch points (0..2) */
     float bx, by;     /* first rear point, virtual screen scale */
+    float bx1, by1;   /* second rear point */
 } vr_input;
 
 void vr_input_poll(vr_input *in)
@@ -1227,6 +1253,10 @@ void vr_input_poll(vr_input *in)
             /* Rear panel spans the same width as the front one, fewer rows: same scale keeps it 1:1 */
             in->bx = t.report[0].x * (float)g_vw / TOUCH_W;
             in->by = t.report[0].y * (float)g_vh / TOUCH_H;
+        }
+        if (in->back_touches > 1) {
+            in->bx1 = t.report[1].x * (float)g_vw / TOUCH_W;
+            in->by1 = t.report[1].y * (float)g_vh / TOUCH_H;
         }
     }
     if (sceCtrlPeekBufferPositive(0, &c, 1) > 0) {

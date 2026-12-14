@@ -238,3 +238,23 @@ Goal: every KaM unit compiles with `ppcrossarm`, and the linked ELF boots to the
 - Game sprites start loading inside `TKMGameApp.Create` (right after the menu resources), not after the main
   menu is built.
 - Options: resolution, VSync and video blocks hidden on the Vita (fixed screen, no video player).
+
+## Round 8 (planned): Vita-native redesign
+Owner: round 7 works, but it still feels like an emulator. Redesign from the ground up, no patches.
+Full plan and the owner's feedback: [VITA_UX.md](VITA_UX.md).
+- [x] Input core (host): three styles that never fight (focus / stick cursor / touch), each with its own
+      position; the engine mouse follows the last one used. Focus ring (gold, slides, breathes) drawn with
+      `TKMRenderUI`; D-pad and left stick (menus) move it edge-to-edge; lists take Up/Down/L/R themselves,
+      sliders Left/Right; Cross presses. Stick cursor: dead zone, power curve, speed ramp, slower over buttons,
+      per-second speeds. Circle = cancel (leaves build mode, then the engine's Esc), R = order.
+      The frame-cap sleep wakes on any input (`vr_sleep_input_us`).
+- [x] Button bar (bottom right) with drawn PlayStation glyphs, English / Turkish.
+- [x] Full-screen map: `GetToolbarWidth` = 0 on the Vita; the sidebar (and the message icons) slide in on
+      D-pad / Square (build menu, focus on its first button) / a new selection / a touch at the left edge,
+      and slide out 1.5 s after the player is back on the map. Rear two-finger tap pins it.
+- [x] Rear pad: one-finger grab-pan (map follows the finger), two-finger pinch zoom, edge band ignored;
+      in menus a slide scrolls lists.
+- [ ] Menu shell: big-button main menu with Continue, L/R tabs, 960x544 layouts
+- [ ] In-game: build wheel (hold L), context panel, top resource strip, cursor magnetism on units
+- [ ] Boot: atlas cache, sliced texture uploads, late campaign scan
+- [ ] Polish: transitions, PC wording audit, suspend / resume, LiveArea

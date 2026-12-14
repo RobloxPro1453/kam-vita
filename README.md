@@ -61,26 +61,30 @@ You need a hacked Vita or PS TV (HENkaku / h-encore / Ensō), VitaShell, and **y
 | <img src="docs/img/buttons/rstick.svg" height="24" alt="Right stick"> | Move the cursor (house and road previews follow it) |
 | <img src="docs/img/buttons/cross.svg" height="24" alt="Cross"> | Select, build, press buttons (left click) |
 | <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Order: walk, attack (right click). Hold R and push the right stick to choose the facing |
-| <img src="docs/img/buttons/circle.svg" height="24" alt="Circle"> | Quick order (right click) |
-| <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> | Jump between the side panel buttons |
+| <img src="docs/img/buttons/circle.svg" height="24" alt="Circle"> | Cancel: leave build mode, close the open panel |
+| <img src="docs/img/buttons/square.svg" height="24" alt="Square"> | Build menu |
+| <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> | Walk through the side panel buttons (<img src="docs/img/buttons/cross.svg" height="16" alt="Cross"> presses) |
 | <img src="docs/img/buttons/triangle.svg" height="24" alt="Triangle"> | Go to the last alert |
-| <img src="docs/img/buttons/start.svg" height="24" alt="Start"> <img src="docs/img/buttons/square.svg" height="24" alt="Square"> | Game menu, back |
+| <img src="docs/img/buttons/start.svg" height="24" alt="Start"> | Game menu |
 | <img src="docs/img/buttons/select.svg" height="24" alt="Select"> | Pause |
 | <img src="docs/img/buttons/touch.svg" height="24" alt="Touch screen"> | Tap = click, long press or two-finger tap = order, drag = scroll, pinch = zoom |
-| <img src="docs/img/buttons/rear.svg" height="24" alt="Rear touch pad"> | Slide to move the cursor, like a laptop touch pad |
+| <img src="docs/img/buttons/rear.svg" height="24" alt="Rear touch pad"> | Slide one finger = drag the map, pinch = zoom, two-finger tap = keep the side panel open |
 
-While an order is held the map stays still and the cursor stays on the target (the stick only turns
-the facing arrow); on release the cursor returns to the target.
+The map fills the screen. The side panel slides in when you use it (D-pad, Square, selecting something,
+touching the left edge) and slides away when you go back to the map. Touch, the stick cursor and the
+D-pad each keep their own place: a tap does not move the stick cursor. While an order is held the map
+stays still and the cursor stays on the target; on release it returns there.
 
 ### Menus
 
 | Button | Action |
 | :---: | --- |
-| <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> | Jump to the next button in that direction |
-| <img src="docs/img/buttons/lstick.svg" height="24" alt="Left stick"> <img src="docs/img/buttons/rstick.svg" height="24" alt="Right stick"> | Move the cursor |
+| <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> <img src="docs/img/buttons/lstick.svg" height="24" alt="Left stick"> | Move the highlight (inside a list: change the selection) |
 | <img src="docs/img/buttons/cross.svg" height="24" alt="Cross"> | Press |
-| <img src="docs/img/buttons/l.svg" height="24" alt="L"> <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Scroll lists |
-| <img src="docs/img/buttons/start.svg" height="24" alt="Start"> <img src="docs/img/buttons/square.svg" height="24" alt="Square"> | Back |
+| <img src="docs/img/buttons/circle.svg" height="24" alt="Circle"> | Back |
+| <img src="docs/img/buttons/l.svg" height="24" alt="L"> <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Page through lists |
+| <img src="docs/img/buttons/rstick.svg" height="24" alt="Right stick"> | Free cursor |
+| <img src="docs/img/buttons/rear.svg" height="24" alt="Rear touch pad"> | Slide to scroll lists |
 
 ## Settings
 

@@ -560,10 +560,20 @@ index 3654e1f..38de8bf 100644
  end;
  
 diff --git a/src/gui/KM_InterfaceGamePlay.pas b/src/gui/KM_InterfaceGamePlay.pas
-index 133af89..96c5c74 100644
+index 133af89..4934a14 100644
 --- a/src/gui/KM_InterfaceGamePlay.pas
 +++ b/src/gui/KM_InterfaceGamePlay.pas
-@@ -999,8 +999,9 @@ begin
+@@ -387,6 +387,9 @@ type
+     function IsFullScreenPageVisible: Boolean;
+     property SidebarScrollMax: Integer read fSidebarScrollMax;
+     {$ENDIF}
++    {$IFDEF VITA}
++    procedure SetSidebarSlide(aSlide: Integer);
++    {$ENDIF}
+     procedure SyncUI(aMoveViewport: Boolean = True); override;
+     procedure UpdateHotkeys; override;
+     procedure UpdateState(aGlobalTickCount: Cardinal); override;
+@@ -999,8 +1002,9 @@ begin
    showSwords := (Panel_Main.Height >= PANEL_MIN_HEIGHT);
    Sidebar_Middle.Visible := showSwords;
  
@@ -574,7 +584,48 @@ index 133af89..96c5c74 100644
  
    Panel_Stats_Background.Left := -Panel_Stats.Left;
    Panel_Stats_Background.Top := -Panel_Stats.Top;
-@@ -1086,7 +1087,7 @@ begin
+@@ -1047,6 +1051,30 @@ begin
+ end;
+ 
+ 
++{$IFDEF VITA}
++// The Vita host slides the sidebar off the left edge for a full-screen map (0 = shown)
++procedure TKMGamePlayInterface.SetSidebarSlide(aSlide: Integer);
++var
++  I: Integer;
++begin
++  Sidebar_Top.Left := -aSlide;
++  Sidebar_Middle.Left := -aSlide;
++  MinimapView.Left := 10 - aSlide;
++  Panel_Controls.Left := -aSlide;
++  // Message icons and panels sit at the sidebar's edge: they follow it
++  Image_Chat.Left := TOOLBAR_WIDTH - aSlide;
++  Label_ChatUnread.Left := TOOLBAR_WIDTH - aSlide;
++  Image_MPAllies.Left := TOOLBAR_WIDTH - aSlide;
++  Image_MessageLog.Left := TOOLBAR_WIDTH - aSlide;
++  for I := Low(Image_Message) to High(Image_Message) do
++    Image_Message[I].Left := TOOLBAR_WIDTH - aSlide;
++  Panel_Message.Left := TOOLBAR_WIDTH - aSlide;
++  Panel_MessageLog.Left := TOOLBAR_WIDTH - aSlide;
++  Image_Clock.Left := 232 - aSlide;
++end;
++{$ENDIF}
++
++
+ procedure TKMGamePlayInterface.ScrollSidebar(aDelta: Integer);
+ begin
+   if fSidebarScrollMax = 0 then Exit;
+@@ -1066,7 +1094,8 @@ end;
+ function TKMGamePlayInterface.IsOverScrollableSidebar(X, Y: Integer): Boolean;
+ 
+ begin
+-  Result := (fSidebarScrollMax > 0) and (X < TOOLBAR_WIDTH)
++  // Panel_Controls.Left < 0 while the Vita host has the sidebar slid out
++  Result := (fSidebarScrollMax > 0) and (X < TOOLBAR_WIDTH + Panel_Controls.Left)
+             and not ((X >= MinimapView.AbsLeft) and (X < MinimapView.AbsLeft + MinimapView.Width)
+                      and (Y >= MinimapView.AbsTop) and (Y < MinimapView.AbsTop + MinimapView.Height));
+ end;
+@@ -1086,7 +1115,7 @@ begin
    Label_Pause1 := TKMLabel.Create(Panel_Pause, (Panel_Main.Width div 2), (Panel_Main.Height div 2),
      gResTexts[TX_POPUP_PAUSE], fntAntiqua, taCenter);
    Label_Pause2 := TKMLabel.Create(Panel_Pause, (Panel_Main.Width div 2), (Panel_Main.Height div 2) + 20,
@@ -583,6 +634,17 @@ index 133af89..96c5c74 100644
    Bevel_Pause.AnchorsStretch; // Anchor to all sides
    Image_Pause.ImageCenter;
    Label_Pause1.AnchorsCenter;
+@@ -3339,6 +3368,10 @@ begin
+   // Don't render toolbar when SAVE_MAP_TO_FBO is set
+   if SAVE_MAP_TO_FBO_RENDER then Exit(0);
+ 
++  {$IFDEF VITA}
++  // Full-screen map: the Vita host slides the sidebar over it only while it is used
++  Exit(0);
++  {$ENDIF}
+   Result := TOOLBAR_WIDTH;
+ end;
+ 
 diff --git a/src/gui/pages_common/KM_GUICommonOptions.pas b/src/gui/pages_common/KM_GUICommonOptions.pas
 index 8bf8f90..33503ff 100644
 --- a/src/gui/pages_common/KM_GUICommonOptions.pas

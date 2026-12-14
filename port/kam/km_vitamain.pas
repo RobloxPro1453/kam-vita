@@ -15,7 +15,9 @@ implementation
 uses
   Classes, SysUtils, StrUtils, Math, vitart, KM_Defaults, KM_Points, KM_AndroidExports,
   KM_GameApp, KM_InterfaceGame, KM_Viewport, KM_ResKeys, KM_ResTypes,
-  KM_System, KM_Resource, KM_ResSprites, KM_Controls, KM_Game, KM_InterfaceGamePlay;
+  KM_System, KM_Resource, KM_ResSprites, KM_Controls, KM_Game, KM_InterfaceGamePlay,
+  KM_ControlsList, KM_ControlsTrackBar, KM_Cursor, KM_RenderUI, KM_ResFonts, KM_ResSound, KM_Sound,
+  KM_GameSettings, KM_ResTexts, KM_HandsCollection, LCLType;
 
 const
   // Menus: virtual screen 720 px high (menus need at least 1024x720), same aspect as the 960x544 display.
@@ -39,7 +41,11 @@ type
     LX, LY, RX, RY: LongInt;
     BackTouches: LongInt; // rear touch pad
     BX, BY: Single;
+    BX1, BY1: Single;     // second rear point
   end;
+
+  TInputMode = (imFocus, imStick, imTouch);
+  TRearState = (rsIdle, rsPending, rsPan, rsTwo, rsPinch, rsIgnored);
 
 function vr_gl_init(aW, aH: LongInt): LongInt; cdecl; external name 'vr_gl_init';
 procedure vr_splash_begin(aTotal: LongInt); cdecl; external name 'vr_splash_begin';
@@ -56,6 +62,7 @@ function vr_time_us: Int64; cdecl; external name 'vr_time_us';
 procedure vr_clock_level(aLevel: LongInt); cdecl; external name 'vr_clock_level';
 function vr_clock_take_boost: LongInt; cdecl; external name 'vr_clock_take_boost';
 procedure vr_sleep_us(aUs: LongInt); cdecl; external name 'vr_sleep_us';
+procedure vr_sleep_input_us(aUs: LongInt); cdecl; external name 'vr_sleep_input_us';
 procedure vr_pin_main_thread; cdecl; external name 'vr_pin_main_thread';
 procedure vr_batch_report; cdecl; external name 'vr_batch_report';
 procedure vr_batch_stats(out aDraws, aSaved: LongWord); cdecl; external name 'vr_batch_stats';
@@ -68,13 +75,11 @@ const
   BTN_UP = $0010; BTN_RIGHT = $0020; BTN_DOWN = $0040; BTN_LEFT = $0080;
   BTN_LTRIGGER = $0100; BTN_RTRIGGER = $0200; BTN_L1 = $0400; BTN_R1 = $0800;
   BTN_TRIANGLE = $1000; BTN_CIRCLE = $2000; BTN_CROSS = $4000; BTN_SQUARE = $8000;
-  ORDER_BTNS = BTN_CIRCLE or BTN_RTRIGGER or BTN_R1; // right click in game
+  ORDER_BTNS = BTN_RTRIGGER or BTN_R1; // right click in game
   STICK_DEAD = 32;       // analog stick dead zone (center is 128)
   SPLASH_STEPS = 9;    // engine loading steps during kam_init (the log prints the real count)
   SCROLL_SPEED = 10;     // map scroll, virtual pixels per frame at full stick
   ZOOM_STEP = 1.02;      // zoom factor per frame while L/R is held
-  CURSOR_SPEED = 16;     // cursor, virtual pixels per frame at full right stick
-  REAR_GAIN = 1.6;       // rear touch pad: cursor pixels per finger pixel (like a laptop touchpad)
   MOUSE_LEFT = 0; MOUSE_RIGHT = 1;
 
 var
@@ -97,7 +102,31 @@ var
 
   // Right stick cursor
   gCursorX, gCursorY: Single;
-  gCursorShown: Boolean;
+  gCursorIdle: Single;      // seconds since the stick cursor last moved
+  gStickHeld: Single;       // seconds at full tilt (speed ramp)
+  gMode: TInputMode = imFocus;
+
+  // Focus (menus, side panel)
+  gFocus: TKMControl;       // compared by address with live controls only
+  gFocusL, gFocusT, gFocusW, gFocusH: Integer;
+  gFocusX, gFocusY: Single;
+  gFocusDown: Boolean;
+  gRingL, gRingT, gRingW, gRingH: Single; // drawn ring, slides toward the focus
+  gStickNavDir: LongWord;
+  gStickNavFrames: Integer;
+  gHintUntil: Int64;        // in game: show the button bar until this time
+
+  // Rear touch pad gestures
+  gRear: TRearState = rsIdle;
+  gRearX0, gRearY0, gRearD0, gRearDist, gRearWheel: Single;
+  gRearT0: Int64;
+
+  // Auto-hiding side panel in game
+  gSlide: Single;           // 0 = shown, 224 = off the left edge
+  gSlideDirty: Boolean;
+  gSidebarPinned: Boolean;
+  gSidebarShowAt: Int64;
+  gLastSel: Pointer;
 
   // ux0:data/kamremake/vita.cfg
   gFpsCap: Integer;     // frame rate limit (30 saves battery, 60 = smoothest)
@@ -209,16 +238,15 @@ begin
   kam_key(KEY_UP, aKey, 0);
 end;
 
-procedure MouseButton(const aIn: TVrInput; aBtn: LongWord; aMouse: Integer);
+// ---- Three input styles that never fight (docs/VITA_UX.md, section 1) ----
+//   imFocus: D-pad / left stick in menus move a highlight between controls, Cross presses it.
+//   imStick: the right stick moves the world cursor; only the stick and order spring-back move it.
+//   imTouch: the finger is the pointer; it leaves the stick cursor and the focus where they were.
+// The engine sees one mouse: it is moved to whichever style was used last.
+
+procedure SendMouse(aAction, aBtn: Integer; aX, aY: Single);
 begin
-  if Pressed(aIn, aBtn) then
-  begin
-    gCursorShown := True;
-    kam_mouse(TOUCH_DOWN, aMouse, Round(gCursorX), Round(gCursorY));
-  end
-  else
-  if (aIn.Buttons and aBtn = 0) and (gPrev.Buttons and aBtn <> 0) then
-    kam_mouse(TOUCH_UP, aMouse, Round(gCursorX), Round(gCursorY));
+  kam_mouse(aAction, aBtn, Round(aX), Round(aY));
 end;
 
 procedure MoveCursorTo(aX, aY: Single);
@@ -240,11 +268,26 @@ begin
   end;
   gCursorX := EnsureRange(aX, 0, gVirtW - 1);
   gCursorY := EnsureRange(aY, 0, gVirtH - 1);
-  gCursorShown := True;
-  kam_mouse(TOUCH_MOVE, MOUSE_LEFT, Round(gCursorX), Round(gCursorY));
+  gMode := imStick;
+  gCursorIdle := 0;
+  SendMouse(TOUCH_MOVE, MOUSE_LEFT, gCursorX, gCursorY);
 end;
 
-// ---- Menu navigation with the D-pad: jump the cursor to the next control in that direction ----
+// Mouse button at the stick cursor (switches the engine mouse back to it)
+procedure CursorButton(const aIn: TVrInput; aBtn: LongWord; aMouse: Integer);
+begin
+  if Pressed(aIn, aBtn) then
+  begin
+    gMode := imStick;
+    gCursorIdle := 0;
+    SendMouse(TOUCH_DOWN, aMouse, gCursorX, gCursorY);
+  end
+  else
+  if (aIn.Buttons and aBtn = 0) and (gPrev.Buttons and aBtn <> 0) then
+    SendMouse(TOUCH_UP, aMouse, gCursorX, gCursorY);
+end;
+
+// ---- Focus navigation ----
 
 function MenuControls: TKMMasterControl;
 begin
@@ -253,7 +296,7 @@ begin
     Result := gGameApp.ActiveInterface.MyControls;
 end;
 
-// Controls the player can click: visible, enabled, not covered by another panel
+// Controls the player can press: visible, enabled, not covered by another panel
 function IsNavTarget(aMaster: TKMMasterControl; C: TKMControl): Boolean;
 const
   KINDS: array [0..9] of string = ('Button', 'CheckBox', 'Radio', 'TrackBar', 'DropBox', 'DropList',
@@ -303,33 +346,123 @@ begin
   end;
 end;
 
-// aDX, aDY: direction (-1, 0, 1). (0, 0) = nearest control.
-procedure NavigateMenu(aDX, aDY: Integer);
+function NavTargets: TArray<TKMControl>;
 var
   master: TKMMasterControl;
+begin
+  Result := nil;
+  master := MenuControls;
+  if (master <> nil) and (master.MasterPanel <> nil) then
+    CollectTargets(master, master.MasterPanel, Result);
+end;
+
+// gFocus is only compared by address with live controls, never used before this check
+function FocusAlive(const aList: TArray<TKMControl>): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if gFocus <> nil then
+    for I := 0 to High(aList) do
+      if aList[I] = gFocus then
+        Exit(True);
+end;
+
+procedure SetFocus(C: TKMControl);
+begin
+  if C = nil then Exit;
+  if (C <> gFocus) and (gFocus <> nil) and (gRes <> nil) then
+    gSoundPlayer.Play(sfxnButtonClick, 0.3); // soft tick on every move
+  gFocus := C;
+  // The ring is drawn from these numbers only (the control may be freed by the next frame)
+  gFocusL := C.AbsLeft;
+  gFocusT := C.AbsTop;
+  gFocusW := C.Width;
+  gFocusH := C.Height;
+  gFocusX := C.AbsLeft + C.Width / 2;
+  gFocusY := C.AbsTop + C.Height / 2;
+  gMode := imFocus;
+  // Hover the engine mouse there: buttons light up and hints show, like on the PC
+  SendMouse(TOUCH_MOVE, MOUSE_LEFT, gFocusX, gFocusY);
+end;
+
+// First control of a new screen: the top one, left first on the same row
+function DefaultTarget(const aList: TArray<TKMControl>): TKMControl;
+var
+  I: Integer;
+  score, best: Single;
+begin
+  Result := nil;
+  best := MaxSingle;
+  for I := 0 to High(aList) do
+  begin
+    score := aList[I].AbsTop + aList[I].AbsLeft * 0.3;
+    if score < best then
+    begin
+      best := score;
+      Result := aList[I];
+    end;
+  end;
+end;
+
+// The focus needs the side panel on screen: bring it in at once (no slide)
+procedure ShowSidebarNow;
+begin
+  if gInGame and (gSlide > 0) and (gGame <> nil) and (gGame.GamePlayInterface <> nil)
+  and (gGameApp.ActiveInterface = gGame.GamePlayInterface) then
+  begin
+    gSlide := 0;
+    gGame.GamePlayInterface.SetSidebarSlide(0);
+  end;
+  gSidebarShowAt := vr_time_us;
+end;
+
+// aDX, aDY: direction (-1, 0, 1); (0, 0) = nearest to the last focus
+procedure NavigateFocus(aDX, aDY: Integer);
+var
   list: TArray<TKMControl>;
   I: Integer;
   cx, cy, along, across, score, best: Single;
   target: TKMControl;
 begin
-  master := MenuControls;
-  if (master = nil) or (master.MasterPanel = nil) then Exit;
-  list := nil;
-  CollectTargets(master, master.MasterPanel, list);
+  if gInGame then
+    ShowSidebarNow;
+  list := NavTargets;
+  if Length(list) = 0 then Exit;
+  // Coming back to focus mode: resume where the focus was
+  if (gMode <> imFocus) and FocusAlive(list) then
+  begin
+    SetFocus(gFocus);
+    Exit;
+  end;
   target := nil;
   best := MaxSingle;
   for I := 0 to High(list) do
   begin
-    cx := list[I].AbsLeft + list[I].Width / 2 - gCursorX;
-    cy := list[I].AbsTop + list[I].Height / 2 - gCursorY;
-    if (aDX = 0) and (aDY = 0) then
+    if list[I] = gFocus then Continue;
+    cx := list[I].AbsLeft + list[I].Width / 2 - gFocusX;
+    cy := list[I].AbsTop + list[I].Height / 2 - gFocusY;
+    if (aDX = 0) and (aDY = 0) or not FocusAlive(list) then
       score := Hypot(cx, cy)
     else
     begin
-      along := cx * aDX + cy * aDY;
-      across := Abs(cx * aDY) + Abs(cy * aDX);
-      if along < 8 then Continue;
-      score := along + 2.5 * across;
+      // Edge to edge, so wide lists and narrow buttons compare fairly:
+      // along = gap in the direction of travel, across = gap sideways (0 when they overlap)
+      if aDY <> 0 then
+      begin
+        if aDY > 0 then along := list[I].AbsTop - (gFocusT + gFocusH)
+                   else along := gFocusT - (list[I].AbsTop + list[I].Height);
+        across := Max(0, Max(list[I].AbsLeft - (gFocusL + gFocusW), gFocusL - (list[I].AbsLeft + list[I].Width)));
+        if (along < -4) or (cy * aDY < 4) then Continue;
+      end
+      else
+      begin
+        if aDX > 0 then along := list[I].AbsLeft - (gFocusL + gFocusW)
+                   else along := gFocusL - (list[I].AbsLeft + list[I].Width);
+        across := Max(0, Max(list[I].AbsTop - (gFocusT + gFocusH), gFocusT - (list[I].AbsTop + list[I].Height)));
+        if (along < -4) or (cx * aDX < 4) then Continue;
+      end;
+      score := Max(along, 0) + 3 * across + 0.05 * Hypot(cx, cy);
     end;
     if score < best then
     begin
@@ -338,10 +471,22 @@ begin
     end;
   end;
   if target <> nil then
-    MoveCursorTo(target.AbsLeft + target.Width / 2, target.AbsTop + target.Height / 2);
+    SetFocus(target);
 end;
 
-// True on the press and then repeatedly while held (after 9 frames, every 4 frames)
+// Lists take Up / Down themselves (selection), True if the selection moved
+function ListKey(C: TKMControl; aKey: Word): Boolean;
+var
+  old: Integer;
+begin
+  Result := False;
+  if not (C is TKMSearchableList) then Exit;
+  old := TKMSearchableList(C).ItemIndex;
+  TKMSearchableList(C).KeyDown(aKey, []);
+  Result := TKMSearchableList(C).ItemIndex <> old;
+end;
+
+// True on the press and then repeatedly while held (after 9 frames, every 3 frames)
 function Repeated(const aIn: TVrInput; aBtn: LongWord): Boolean;
 begin
   Result := False;
@@ -358,42 +503,277 @@ begin
   end;
   if gRepeatBtn <> aBtn then Exit;
   Inc(gRepeatFrames);
-  Result := (gRepeatFrames >= 9) and ((gRepeatFrames - 9) mod 4 = 0);
+  Result := (gRepeatFrames >= 9) and ((gRepeatFrames - 9) mod 3 = 0);
 end;
 
-// D-pad jumps between buttons (menus, and the sidebar / dialogs in game). In menus L / R scroll lists.
-procedure HandleNavButtons(const aIn: TVrInput; aMenu: Boolean);
-begin
-  if kam_text_input_active <> 0 then Exit;
-  if Repeated(aIn, BTN_UP)    then if gCursorShown then NavigateMenu( 0, -1) else NavigateMenu(0, 0);
-  if Repeated(aIn, BTN_DOWN)  then if gCursorShown then NavigateMenu( 0,  1) else NavigateMenu(0, 0);
-  if Repeated(aIn, BTN_LEFT)  then if gCursorShown then NavigateMenu(-1,  0) else NavigateMenu(0, 0);
-  if Repeated(aIn, BTN_RIGHT) then if gCursorShown then NavigateMenu( 1,  0) else NavigateMenu(0, 0);
-  if not aMenu then Exit;
-  if Repeated(aIn, BTN_LTRIGGER or BTN_L1) then kam_wheel( 1, Round(gCursorX), Round(gCursorY));
-  if Repeated(aIn, BTN_RTRIGGER or BTN_R1) then kam_wheel(-1, Round(gCursorX), Round(gCursorY));
-end;
-
-// Rear touch pad works like a laptop touchpad: sliding a finger moves the cursor
-procedure HandleRearPad(const aIn: TVrInput);
-begin
-  if (aIn.BackTouches > 0) and (gPrev.BackTouches > 0) and (aIn.Touches = 0) then
-    if (aIn.BX <> gPrev.BX) or (aIn.BY <> gPrev.BY) then
-      MoveCursorTo(gCursorX + (aIn.BX - gPrev.BX) * REAR_GAIN, gCursorY + (aIn.BY - gPrev.BY) * REAR_GAIN);
-end;
-
-// Right stick moves a mouse cursor (hover works: house / road placement previews follow it),
-// Cross = left button, Circle = right button. Touching the screen hides it.
-// In menus the left stick moves it too.
-procedure HandleCursor(const aIn: TVrInput; aMenu: Boolean);
+// Left stick in menus works like the D-pad: one step on a push, then repeats while held
+function StickDirection(const aIn: TVrInput): LongWord;
 var
   ax, ay: Single;
 begin
+  Result := 0;
+  ax := Axis(aIn.LX);
+  ay := Axis(aIn.LY);
+  if Max(Abs(ax), Abs(ay)) < 0.5 then Exit;
+  if Abs(ax) > Abs(ay) then
+    Result := IfThen(ax < 0, BTN_LEFT, BTN_RIGHT)
+  else
+    Result := IfThen(ay < 0, BTN_UP, BTN_DOWN);
+end;
+
+procedure FocusStep(aBtn: LongWord);
+var
+  list: TArray<TKMControl>;
+begin
+  list := NavTargets;
+  if (gMode = imFocus) and FocusAlive(list) then
+  begin
+    // Inside a list Up / Down move the selection; at its ends the focus leaves the list
+    if (aBtn = BTN_UP) and ListKey(gFocus, VK_UP) then Exit;
+    if (aBtn = BTN_DOWN) and ListKey(gFocus, VK_DOWN) then Exit;
+    // Sliders: Left / Right change the value (mouse wheel over the slider)
+    if (gFocus is TKMTrackBar) and (aBtn in [BTN_LEFT, BTN_RIGHT]) then
+    begin
+      kam_wheel(IfThen(aBtn = BTN_RIGHT, 1, -1), Round(gFocusX), Round(gFocusY));
+      Exit;
+    end;
+  end;
+  case aBtn of
+    BTN_UP:    NavigateFocus( 0, -1);
+    BTN_DOWN:  NavigateFocus( 0,  1);
+    BTN_LEFT:  NavigateFocus(-1,  0);
+    BTN_RIGHT: NavigateFocus( 1,  0);
+  end;
+end;
+
+procedure HandleFocus(const aIn: TVrInput; aMenu: Boolean);
+const
+  DIRS: array [0..3] of LongWord = (BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT);
+var
+  I: Integer;
+  dir: LongWord;
+  list: TArray<TKMControl>;
+begin
+  if kam_text_input_active <> 0 then Exit;
+  // Focus gone (new screen, dialog, closed panel): menus focus the first control of the new
+  // screen, the game hands Cross back to the stick cursor
+  if gMode = imFocus then
+  begin
+    list := NavTargets;
+    if not FocusAlive(list) then
+    begin
+      if aMenu and (Length(list) > 0) then
+        SetFocus(DefaultTarget(list))
+      else
+      begin
+        gMode := imStick;
+        SendMouse(TOUCH_MOVE, MOUSE_LEFT, gCursorX, gCursorY);
+      end;
+    end
+    else
+    if (gFocus.AbsLeft <> gFocusL) or (gFocus.AbsTop <> gFocusT)
+    or (gFocus.Width <> gFocusW) or (gFocus.Height <> gFocusH) then
+      SetFocus(gFocus); // it moved (scrolled list, resized page)
+  end;
+  for I := 0 to 3 do
+    if Repeated(aIn, DIRS[I]) then
+      FocusStep(DIRS[I]);
+
+  if aMenu then
+  begin
+    dir := StickDirection(aIn);
+    if dir = 0 then
+      gStickNavDir := 0
+    else
+    if dir <> gStickNavDir then
+    begin
+      gStickNavDir := dir;
+      gStickNavFrames := 0;
+      FocusStep(dir);
+    end
+    else
+    begin
+      Inc(gStickNavFrames);
+      if (gStickNavFrames >= 9) and ((gStickNavFrames - 9) mod 3 = 0) then
+        FocusStep(dir);
+    end;
+
+    // L / R: page through the focused list, or scroll what is under the focus
+    if Repeated(aIn, BTN_LTRIGGER or BTN_L1) then
+      if not ((gMode = imFocus) and ListKey(gFocus, VK_PRIOR)) then
+        kam_wheel(1, Round(IfThen(gMode = imFocus, gFocusX, gCursorX)), Round(IfThen(gMode = imFocus, gFocusY, gCursorY)));
+    if Repeated(aIn, BTN_RTRIGGER or BTN_R1) then
+      if not ((gMode = imFocus) and ListKey(gFocus, VK_NEXT)) then
+        kam_wheel(-1, Round(IfThen(gMode = imFocus, gFocusX, gCursorX)), Round(IfThen(gMode = imFocus, gFocusY, gCursorY)));
+  end;
+
+  // Cross on the focus
+  if gMode <> imFocus then Exit;
+  if Pressed(aIn, BTN_CROSS) then
+  begin
+    if gFocus is TKMSearchableList then
+    begin
+      if TKMSearchableList(gFocus).ItemIndex < 0 then
+        ListKey(gFocus, VK_DOWN)
+      else
+        TKMSearchableList(gFocus).KeyDown(VK_RETURN, []);
+    end
+    else
+    if not (gFocus is TKMTrackBar) then
+    begin
+      SendMouse(TOUCH_DOWN, MOUSE_LEFT, gFocusX, gFocusY);
+      gFocusDown := True;
+    end;
+  end;
+  if gFocusDown and (aIn.Buttons and BTN_CROSS = 0) then
+  begin
+    gFocusDown := False;
+    SendMouse(TOUCH_UP, MOUSE_LEFT, gFocusX, gFocusY);
+  end;
+end;
+
+// ---- Rear touch pad: a second hand (grab-pan, pinch zoom, two-finger tap), not a mouse ----
+procedure HandleRearPad(const aIn: TVrInput; vp: TKMViewport);
+const
+  EDGE = 0.08;      // touches that start in this band are the hands holding the Vita
+  MOVE_MIN = 18;    // virtual px before a one-finger touch becomes a drag
+  PINCH_MIN = 24;   // finger distance change before two fingers become a pinch
+  TAP_US = 300000;
+  WHEEL_PX = 40;    // menus: finger travel per list scroll step
+var
+  d, dx, dy: Single;
+  pos: TKMPointF;
+begin
   if aIn.Touches > 0 then
   begin
-    gCursorX := aIn.X0;
-    gCursorY := aIn.Y0;
-    gCursorShown := False;
+    gRear := rsIgnored; // the front screen wins
+    if aIn.BackTouches = 0 then gRear := rsIdle;
+    Exit;
+  end;
+
+  if aIn.BackTouches = 0 then
+  begin
+    // Two-finger tap: pin / unpin the side panel
+    if (gRear = rsTwo) and (vr_time_us - gRearT0 < TAP_US) and (vp <> nil) then
+    begin
+      gSidebarPinned := not gSidebarPinned;
+      gSidebarShowAt := 0;
+    end;
+    gRear := rsIdle;
+    Exit;
+  end;
+
+  if aIn.BackTouches >= 2 then
+  begin
+    d := Hypot(aIn.BX1 - aIn.BX, aIn.BY1 - aIn.BY);
+    if gRear in [rsIdle, rsPending, rsPan] then
+    begin
+      gRear := rsTwo;
+      gRearT0 := vr_time_us;
+      gRearD0 := d;
+      gRearDist := d;
+    end
+    else
+    if gRear in [rsTwo, rsPinch] then
+    begin
+      if Abs(d - gRearD0) > PINCH_MIN then gRear := rsPinch;
+      if (gRear = rsPinch) and (vp <> nil) and (gRearDist > 1) then
+        vp.Zoom := vp.Zoom * d / gRearDist;
+      gRearDist := d;
+    end;
+    Exit;
+  end;
+
+  // One finger
+  case gRear of
+    rsIdle:
+      if (aIn.BX < gVirtW * EDGE) or (aIn.BX > gVirtW * (1 - EDGE))
+      or (aIn.BY < gVirtH * EDGE) or (aIn.BY > gVirtH * (1 - EDGE)) then
+        gRear := rsIgnored
+      else
+      begin
+        gRear := rsPending;
+        gRearX0 := aIn.BX;
+        gRearY0 := aIn.BY;
+        gRearWheel := 0;
+      end;
+    rsPending:
+      if Hypot(aIn.BX - gRearX0, aIn.BY - gRearY0) > MOVE_MIN then
+        gRear := rsPan;
+    rsTwo, rsPinch:
+      gRear := rsIgnored; // one finger lifted: wait until both are up
+  end;
+  if (gRear = rsPan) and (gPrev.BackTouches = 1) then
+  begin
+    dx := aIn.BX - gPrev.BX;
+    dy := aIn.BY - gPrev.BY;
+    if vp <> nil then
+    begin
+      // The map follows the finger, like sliding the parchment from behind
+      if gOrdering then Exit;
+      pos := vp.Position;
+      pos.X := pos.X - dx / (CELL_SIZE_PX * vp.Zoom);
+      pos.Y := pos.Y - dy / (CELL_SIZE_PX * vp.Zoom);
+      vp.Position := pos;
+    end
+    else
+    begin
+      // Menus: slide to scroll the list under the focus
+      gRearWheel := gRearWheel + dy;
+      while Abs(gRearWheel) >= WHEEL_PX do
+      begin
+        kam_wheel(IfThen(gRearWheel > 0, 1, -1), Round(gFocusX), Round(gFocusY));
+        gRearWheel := gRearWheel - Sign(gRearWheel) * WHEEL_PX;
+      end;
+    end;
+  end;
+end;
+
+// ---- World cursor (right stick) ----
+// Response: radial dead zone, power curve (precise near the centre), a short ramp to full speed when held
+// at the edge, slower over buttons so they are easy to hit. Speed is per second, so 15 / 30 / 60 fps feel the same.
+procedure HandleStickCursor(const aIn: TVrInput; aDt: Single);
+const
+  CUR_SPEED = 900;   // virtual px per second at full tilt
+  BOOST = 1.6;       // after RAMP s at full tilt
+  RAMP = 0.35;
+var
+  ax, ay, mag, curve, speed: Single;
+  master: TKMMasterControl;
+begin
+  ax := (aIn.RX - 128) / 127;
+  ay := (aIn.RY - 128) / 127;
+  mag := Hypot(ax, ay);
+  if mag < 0.14 then
+  begin
+    gStickHeld := 0;
+    Exit;
+  end;
+  if mag > 1 then
+  begin
+    ax := ax / mag;
+    ay := ay / mag;
+    mag := 1;
+  end;
+  curve := Power((mag - 0.14) / 0.86, 2.0);
+  if mag > 0.92 then gStickHeld := gStickHeld + aDt else gStickHeld := 0;
+  speed := CUR_SPEED * curve * (1 + (BOOST - 1) * EnsureRange((gStickHeld - RAMP) / RAMP, 0, 1));
+  if gOrdering then
+    speed := speed * 0.5;
+  // Over a button: slow down so it is easy to stop on it
+  master := MenuControls;
+  if (master <> nil) and (master.HitControl(Round(gCursorX), Round(gCursorY)) <> nil)
+  and not (master.HitControl(Round(gCursorX), Round(gCursorY)) is TKMPanel) then
+    speed := speed * 0.6;
+  MoveCursorTo(gCursorX + ax / mag * speed * aDt, gCursorY + ay / mag * speed * aDt);
+end;
+
+procedure HandleCursor(const aIn: TVrInput; aMenu: Boolean; aDt: Single);
+begin
+  if aIn.Touches > 0 then
+  begin
+    // The finger is its own pointer: the stick cursor and the focus stay where they were
+    gMode := imTouch;
     IGNORE_MOUSE_SCROLLING := True; // no edge scrolling from a finger left near the border
     Exit;
   end;
@@ -405,28 +785,14 @@ begin
     gOrderY := gCursorY;
   end;
 
-  ax := Axis(aIn.RX);
-  ay := Axis(aIn.RY);
-  if aMenu and (ax = 0) and (ay = 0) then
-  begin
-    ax := Axis(aIn.LX);
-    ay := Axis(aIn.LY);
-  end;
-  if (ax <> 0) or (ay <> 0) then
-  begin
-    // Squared response: slow and precise near the center, fast at full tilt
-    // Also enables edge scrolling: pushing the cursor against the screen border scrolls the map
-    MoveCursorTo(gCursorX + Abs(ax) * ax * CURSOR_SPEED, gCursorY + Abs(ay) * ay * CURSOR_SPEED);
-  end;
+  HandleStickCursor(aIn, aDt);
 
-  HandleRearPad(aIn);
-  MouseButton(aIn, BTN_CROSS, MOUSE_LEFT);
-  // In game R is the main order button: the right thumb stays on the stick to turn the
-  // direction arrow while R is held. Circle does the same for quick orders.
-  if aMenu then
-    MouseButton(aIn, BTN_CIRCLE, MOUSE_RIGHT)
-  else
-    MouseButton(aIn, ORDER_BTNS, MOUSE_RIGHT);
+  // Cross clicks at the stick cursor unless the focus has it
+  if gMode <> imFocus then
+    CursorButton(aIn, BTN_CROSS, MOUSE_LEFT);
+  // R = order (right click): the right thumb stays on the stick to turn the facing arrow while R is held
+  if not aMenu then
+    CursorButton(aIn, ORDER_BTNS, MOUSE_RIGHT);
   // Order given: the cursor springs back to where it was given
   if gOrdering and (aMenu or (aIn.Buttons and ORDER_BTNS = 0)) then
   begin
@@ -436,14 +802,71 @@ begin
   end;
 end;
 
+// The PC side panel covers a fifth of the 5" screen: the map is full screen and the panel slides in
+// only when it is used (D-pad / Square focus, a new selection, a touch at the left edge or on the
+// panel, the stick cursor resting on it) and slides out ~1.5 s after the player goes back to the map.
+// A two-finger tap on the rear pad pins it.
+procedure UpdateSidebar(const aIn: TVrInput; aDt: Single);
+const
+  SIDEBAR_W = 224;
+  SHOW_US = 1500000;
+var
+  gp: TKMGamePlayInterface;
+  sel: Pointer;
+  now: Int64;
+  want: Boolean;
+  target, old: Integer;
+begin
+  if not gInGame or (gGame = nil) or (gGame.GamePlayInterface = nil)
+  or (gGameApp.ActiveInterface <> gGame.GamePlayInterface) then Exit;
+  gp := gGame.GamePlayInterface;
+  now := vr_time_us;
+  sel := nil;
+  if gMySpectator <> nil then
+    sel := Pointer(gMySpectator.Selected);
+  if sel <> gLastSel then
+  begin
+    gLastSel := sel;
+    if sel <> nil then gSidebarShowAt := now;
+  end;
+  if (aIn.Touches > 0) and (aIn.X0 < SIDEBAR_W - gSlide + 32) then
+    gSidebarShowAt := now;
+  if (gMode = imStick) and (gSlide < 1) and (gCursorX < SIDEBAR_W) then
+    gSidebarShowAt := now;
+  want := gSidebarPinned or (gMode = imFocus) or (now - gSidebarShowAt < SHOW_US);
+  target := IfThen(want, 0, SIDEBAR_W);
+  old := Round(gSlide);
+  if gSlide < target then
+    gSlide := Min(target, gSlide + SIDEBAR_W * aDt / 0.15)
+  else
+    gSlide := Max(target, gSlide - SIDEBAR_W * aDt / 0.12);
+  if (Round(gSlide) <> old) or gSlideDirty then
+  begin
+    gp.SetSidebarSlide(Round(gSlide));
+    gSlideDirty := False;
+  end;
+end;
+
+// Circle: cancel / back. In game: leaves build mode first (right click), then closes open
+// panels one by one (the engine's Esc), never opens anything.
+procedure CircleBack;
+begin
+  if (gCursor <> nil) and (gCursor.Mode <> cmNone) and (GameViewport <> nil) then
+  begin
+    SendMouse(TOUCH_DOWN, MOUSE_RIGHT, gCursorX, gCursorY);
+    SendMouse(TOUCH_UP, MOUSE_RIGHT, gCursorX, gCursorY);
+  end
+  else
+    kam_back;
+end;
+
 // In game:
-//   left stick = scroll the map, L held + left stick up/down = zoom (pinch works too),
-//   right stick / rear touch pad = cursor, Cross = left click (select, build),
-//   R or Circle = right click (order; hold and turn the right stick for the facing),
-//   D-pad = walk the sidebar buttons, Triangle = go to the last alert,
-//   Start / Square = menu / back, Select = pause.
+//   left stick = scroll the map, L held + left stick up/down = zoom (pinch and rear pinch work too),
+//   right stick = world cursor, Cross = select / build, R = order (hold + right stick = facing),
+//   Circle = cancel / back, D-pad = focus on the side panel, Square = build menu,
+//   Triangle = last alert, Start = game menu, Select = pause.
 // While an order is held the view stays put, so the direction arrow stays on its target.
-procedure HandleButtons(const aIn: TVrInput);
+procedure HandleButtons(const aIn: TVrInput; aDt: Single);
 var
   vp: TKMViewport;
   dx, dy: Single;
@@ -460,30 +883,55 @@ begin
     begin
       // Zoom: push up = closer
       if dy <> 0 then
-        vp.Zoom := vp.Zoom * Power(ZOOM_STEP, -dy * Abs(dy) * 2);
+        vp.Zoom := vp.Zoom * Power(ZOOM_STEP, -dy * Abs(dy) * 2 * aDt * 30);
     end
     else
     if (dx <> 0) or (dy <> 0) then
     begin
-      // SCROLL_SPEED screen pixels per frame at full tilt, whatever the zoom
+      // SCROLL_SPEED screen pixels per frame at 30 fps at full tilt, whatever the zoom
       pos := vp.Position;
-      pos.X := pos.X + dx * SCROLL_SPEED / (CELL_SIZE_PX * vp.Zoom);
-      pos.Y := pos.Y + dy * SCROLL_SPEED / (CELL_SIZE_PX * vp.Zoom);
+      pos.X := pos.X + dx * Abs(dx) * SCROLL_SPEED * aDt * 30 / (CELL_SIZE_PX * vp.Zoom);
+      pos.Y := pos.Y + dy * Abs(dy) * SCROLL_SPEED * aDt * 30 / (CELL_SIZE_PX * vp.Zoom);
       vp.Position := pos;
     end;
   end;
 
-  HandleNavButtons(aIn, vp = nil);
-  HandleCursor(aIn, vp = nil);
+  // In game the world cursor leaves focus mode the moment the right stick moves; in menus the
+  // right stick is a free cursor for anything the focus can't reach
+  HandleFocus(aIn, vp = nil);
+  HandleCursor(aIn, vp = nil, aDt);
+  HandleRearPad(aIn, vp);
+  UpdateSidebar(aIn, aDt);
   // kam_mouse clears this each call, so set it after the cursor update: no edge scrolling
-  // while an order is held
-  if ordering then
+  // while an order is held, or while the focus (not the cursor) drives the mouse
+  if ordering or (gMode = imFocus) then
     IGNORE_MOUSE_SCROLLING := True;
 
-  if Pressed(aIn, BTN_START) or Pressed(aIn, BTN_SQUARE) then
-    kam_back;
-  if (gResKeys <> nil) and (vp <> nil) then
+  if kam_text_input_active <> 0 then
   begin
+    if Pressed(aIn, BTN_CIRCLE) or Pressed(aIn, BTN_START) then kam_back;
+    Exit;
+  end;
+  if Pressed(aIn, BTN_CIRCLE) then
+    CircleBack;
+  if vp = nil then
+  begin
+    if Pressed(aIn, BTN_START) or Pressed(aIn, BTN_SQUARE) then kam_back;
+  end
+  else
+  if gResKeys <> nil then
+  begin
+    if Pressed(aIn, BTN_START) then PressKey(gResKeys[kfMenuMenu]);
+    if Pressed(aIn, BTN_SQUARE) then
+    begin
+      // Build menu, focus on its first button (the road)
+      ShowSidebarNow;
+      PressKey(gResKeys[kfMenuBuild]);
+      gMode := imStick;
+      gFocusL := 20; gFocusT := 330; gFocusW := 1; gFocusH := 1;
+      gFocusX := 20; gFocusY := 330;
+      NavigateFocus(0, 0);
+    end;
     if Pressed(aIn, BTN_TRIANGLE) then PressKey(gResKeys[kfCenterAlert]);
     if Pressed(aIn, BTN_SELECT) then PressKey(gResKeys[kfPause]);
   end;
@@ -607,6 +1055,134 @@ begin
     vr_draw_cursor(gCursorX, gCursorY);
 end;
 
+// Focus ring: KaM gold, slides to the new control in ~80 ms, breathes slowly
+procedure DrawFocusRing(aDt: Single);
+var
+  k, pulse: Single;
+  a: Cardinal;
+begin
+  k := EnsureRange(aDt * 14, 0, 1);
+  if gRingW = 0 then k := 1;
+  gRingL := gRingL + (gFocusL - gRingL) * k;
+  gRingT := gRingT + (gFocusT - gRingT) * k;
+  gRingW := gRingW + (gFocusW - gRingW) * k;
+  gRingH := gRingH + (gFocusH - gRingH) * k;
+  pulse := 0.75 + 0.25 * Sin(vr_time_us / 1000000 * 2 * Pi * 0.8);
+  a := Round(255 * pulse);
+  TKMRenderUI.WriteShape(Round(gRingL) - 3, Round(gRingT) - 3, Round(gRingW) + 6, Round(gRingH) + 6, $18FFFFFF);
+  TKMRenderUI.WriteOutline(Round(gRingL) - 4, Round(gRingT) - 4, Round(gRingW) + 8, Round(gRingH) + 8, 3,
+                           (a shl 24) or $40C8FF);
+  TKMRenderUI.WriteOutline(Round(gRingL) - 5, Round(gRingT) - 5, Round(gRingW) + 10, Round(gRingH) + 10, 1, $C0000000);
+end;
+
+// PlayStation face button glyph, centred at X, Y
+procedure DrawGlyph(aKind: Char; X, Y: Integer);
+const
+  R = 11;
+  COL_CROSS = $FFE8A47C; COL_CIRCLE = $FF6464EC; COL_SQUARE = $FFD48ADC; COL_TRIANGLE = $FFA8D060;
+var
+  s: UnicodeString;
+begin
+  case aKind of
+    'x', 'o', 's', 't':
+      begin
+        TKMRenderUI.WriteCircle(X, Y, R, $F0181818);
+        case aKind of
+          'x': begin
+                 TKMRenderUI.WriteLine(X - 5, Y - 5, X + 5, Y + 5, COL_CROSS, $FFFF, 2);
+                 TKMRenderUI.WriteLine(X - 5, Y + 5, X + 5, Y - 5, COL_CROSS, $FFFF, 2);
+               end;
+          'o': begin
+                 TKMRenderUI.WriteCircle(X, Y, 6, COL_CIRCLE);
+                 TKMRenderUI.WriteCircle(X, Y, 4, $F0181818);
+               end;
+          's': TKMRenderUI.WriteOutline(X - 5, Y - 5, 10, 10, 2, COL_SQUARE);
+          't': begin
+                 TKMRenderUI.WriteLine(X, Y - 6, X + 6, Y + 4, COL_TRIANGLE, $FFFF, 2);
+                 TKMRenderUI.WriteLine(X + 6, Y + 4, X - 6, Y + 4, COL_TRIANGLE, $FFFF, 2);
+                 TKMRenderUI.WriteLine(X - 6, Y + 4, X, Y - 6, COL_TRIANGLE, $FFFF, 2);
+               end;
+        end;
+      end;
+  else
+    // Shoulder / Start / Select: a dark pill with the letter
+    case aKind of
+      'L': s := 'L';
+      'R': s := 'R';
+      'S': s := 'START';
+      'E': s := 'SELECT';
+    end;
+    TKMRenderUI.WriteShape(X - 14, Y - 9, 28, 18, $F0181818, $FF808080);
+    TKMRenderUI.WriteText(X - 14, Y - 7, 28, s, fntMini, taCenter, $FFFFFFFF);
+  end;
+end;
+
+function Tr(const aEn, aTr: UnicodeString): UnicodeString;
+begin
+  Result := aEn;
+  if (gGameSettings <> nil) and (gGameSettings.Locale = 'tur') then
+    Result := aTr;
+end;
+
+// Button bar at the bottom right: the live actions of this screen, with PlayStation glyphs
+procedure DrawButtonBar(aInGame: Boolean);
+type
+  THint = record G: Char; T: UnicodeString; end;
+var
+  hints: array [0..5] of THint;
+  N, I, x, y, w, total: Integer;
+
+  procedure Add(aG: Char; const aText: UnicodeString);
+  begin
+    hints[N].G := aG;
+    hints[N].T := aText;
+    Inc(N);
+  end;
+
+begin
+  if (gRes = nil) or (gRes.Fonts = nil) then Exit;
+  N := 0;
+  if not aInGame then
+  begin
+    Add('x', Tr('Select', 'Se'#$E7));
+    Add('o', Tr('Back', 'Geri'));
+    if (gMode = imFocus) and (gFocus is TKMSearchableList) then
+      Add('L', Tr('Page', 'Sayfa'));
+  end
+  else
+  begin
+    if gMode = imFocus then
+    begin
+      Add('x', Tr('Press', 'Bas'));
+      Add('o', Tr('Close', 'Kapat'));
+    end
+    else
+    begin
+      Add('x', Tr('Select', 'Se'#$E7));
+      Add('R', Tr('Order', 'Emir'));
+      Add('o', Tr('Cancel', #$130'ptal'));
+      Add('s', Tr('Build', #$130'n'#$15F'a'));
+      Add('t', Tr('Alert', 'Uyar'#$131));
+      Add('S', Tr('Menu', 'Men'#$FC));
+    end;
+  end;
+  // Measure, then draw right-aligned
+  total := 12;
+  for I := 0 to N - 1 do
+    Inc(total, 30 + gRes.Fonts[fntGrey].GetTextSize(hints[I].T).X + 16);
+  y := gVirtH - 18;
+  x := gVirtW - total;
+  TKMRenderUI.WriteShape(x - 4, y - 15, total + 8, 30, $B0000000, $60C8FFFF);
+  Inc(x, 12);
+  for I := 0 to N - 1 do
+  begin
+    DrawGlyph(hints[I].G, x + 11, y);
+    w := gRes.Fonts[fntGrey].GetTextSize(hints[I].T).X;
+    TKMRenderUI.WriteText(x + 28, y - 8, w + 4, hints[I].T, fntGrey, taLeft, $FFFFFFFF);
+    Inc(x, 30 + w + 16);
+  end;
+end;
+
 // Clocks: level 0 = 222 / 111 MHz, 1 = 333 / 166, 2 = 444 / 222 (CPU / GPU).
 // power=auto runs at the lowest level that keeps the frame rate, which is where the battery
 // goes: idle menus, a paused or quiet map need far less than a big battle. Loading (a long
@@ -700,6 +1276,23 @@ begin
   gCursorY := gCursorY * h / gVirtH;
   gVirtW := w;
   gVirtH := h;
+  // A map starts with the world cursor in the middle and the controls shown for a while;
+  // menus start in focus mode (the first control is picked on the next frame)
+  if ig then
+  begin
+    gMode := imStick;
+    gCursorX := w / 2;
+    gCursorY := h / 2;
+    gHintUntil := vr_time_us + 12000000;
+    // Show the side panel for a moment so the player knows it is there, then slide it out
+    gSlide := 0;
+    gSlideDirty := True;
+    gSidebarShowAt := vr_time_us + 1500000;
+  end
+  else
+    gMode := imFocus;
+  gFocus := nil;
+  gRingW := 0;
   vr_gl_set_virtual(w, h);
   kam_resize(w, h);
   ApplyClocks;
@@ -753,7 +1346,8 @@ var
   input: TVrInput;
   frames, idle: Cardinal;
   cap: Integer;
-  t0, t1, t2, tStart, tEngine, tSwap, tSlowest: Int64;
+  t0, t1, t2, tStart, tEngine, tSwap, tSlowest, tPrev: Int64;
+  dt: Single;
   draws, merged: LongWord;
 begin
   LogLine('[kam] all units initialized, revision ' + GAME_REVISION);
@@ -785,16 +1379,19 @@ begin
   gCursorX := VIRT_W / 2;
   gCursorY := VIRT_H / 2;
   tStart := vr_time_us;
+  tPrev := tStart;
   tEngine := 0;
   tSwap := 0;
   tSlowest := 0;
   while not gQuit do
   begin
     t0 := vr_time_us;
+    dt := EnsureRange((t0 - tPrev) / 1000000, 0.005, 0.1);
+    tPrev := t0;
     vr_input_poll(input);
     ApplyTapScript(frames, input);
     HandleTouch(input);
-    HandleButtons(input);
+    HandleButtons(input, dt);
     if (input.Buttons <> 0) or (input.Touches > 0) or (input.BackTouches > 0)
     or (Axis(input.LX) <> 0) or (Axis(input.LY) <> 0) or (Axis(input.RX) <> 0) or (Axis(input.RY) <> 0) then
       idle := 0
@@ -802,7 +1399,12 @@ begin
       Inc(idle);
     gPrev := input;
     kam_frame;
-    if gCursorShown then
+    // Overlays: focus ring, button bar, stick cursor (only the one of the style in use)
+    if (gMode = imFocus) and (gFocus <> nil) then
+      DrawFocusRing(dt);
+    if (not gInGame and (Length(NavTargets) > 0)) or (gInGame and ((gMode = imFocus) or (vr_time_us < gHintUntil))) then
+      DrawButtonBar(gInGame);
+    if gMode = imStick then
       DrawCursor;
     // Debug: screenshots of the first seconds (ux0:data/kamremake/shot_N.bmp) when dbg_shots.txt exists
     if gShots and ((frames = 120) or (frames = 600)) then
@@ -819,8 +1421,9 @@ begin
     if (idle > 2 * gFpsCap) and (not gInGame or ((gGame <> nil) and gGame.IsPaused))
     and (gRes <> nil) and gRes.Sprites.GameResLoadCompleted then // menus also finish loading sprites
       cap := Min(cap, 15);
+    // The sleep ends early on any input, so the first press after an idle spell is answered at once
     if cap < 60 then
-      vr_sleep_us(1000000 div cap - (vr_time_us - t0) - 1000);
+      vr_sleep_input_us(1000000 div cap - (vr_time_us - t0) - 1000);
 
     Inc(tEngine, t1 - t0);
     Inc(tSwap, t2 - t1);
