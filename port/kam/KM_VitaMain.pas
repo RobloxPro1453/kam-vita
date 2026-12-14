@@ -13,8 +13,9 @@ procedure VitaMainRun;
 implementation
 
 uses
-  Classes, SysUtils, StrUtils, vitart, KM_Defaults, KM_Points, KM_AndroidExports,
-  KM_GameApp, KM_InterfaceGame, KM_Viewport, KM_ResKeys, KM_ResTypes;
+  Classes, SysUtils, StrUtils, Math, vitart, KM_Defaults, KM_Points, KM_AndroidExports,
+  KM_GameApp, KM_InterfaceGame, KM_Viewport, KM_ResKeys, KM_ResTypes,
+  KM_System, KM_Resource, KM_ResSprites, KM_Controls;
 
 const
   // Menus: virtual screen 720 px high (menus need at least 1024x720), same aspect as the 960x544 display.
@@ -47,6 +48,8 @@ procedure vr_draw_cursor(aX, aY: Single); cdecl; external name 'vr_draw_cursor';
 function vr_time_us: Int64; cdecl; external name 'vr_time_us';
 procedure vr_set_clocks(aCpu, aGpu: LongInt); cdecl; external name 'vr_set_clocks';
 procedure vr_sleep_us(aUs: LongInt); cdecl; external name 'vr_sleep_us';
+procedure vr_pin_main_thread; cdecl; external name 'vr_pin_main_thread';
+procedure vr_draw_sprite(aTex: Cardinal; u1, v1, u2, v2, x, y, w, h: Single); cdecl; external name 'vr_draw_sprite';
 
 const
   // SCE_CTRL_* bits (psp2common/ctrl.h)
@@ -74,6 +77,11 @@ var
 
   // ux0:data/kamremake/vita.cfg
   gFpsCap: Integer;     // frame rate limit (30 saves battery, 60 = smoothest)
+  gCpu, gGpu: Integer;  // clocks in game (menus and loading always run at 444 / 222)
+
+  // D-pad / L / R auto-repeat in menus
+  gRepeatBtn: LongWord;
+  gRepeatFrames: Integer;
 
   // Debug: scripted input from dbg_input.txt, one event per line:
   //   "frame x y"            tap at virtual coordinates (finger down for 4 frames)
@@ -190,9 +198,147 @@ begin
     kam_mouse(TOUCH_UP, aMouse, Round(gCursorX), Round(gCursorY));
 end;
 
+procedure MoveCursorTo(aX, aY: Single);
+begin
+  gCursorX := EnsureRange(aX, 0, gVirtW - 1);
+  gCursorY := EnsureRange(aY, 0, gVirtH - 1);
+  gCursorShown := True;
+  kam_mouse(TOUCH_MOVE, MOUSE_LEFT, Round(gCursorX), Round(gCursorY));
+end;
+
+// ---- Menu navigation with the D-pad: jump the cursor to the next control in that direction ----
+
+function MenuControls: TKMMasterControl;
+begin
+  Result := nil;
+  if (gGameApp <> nil) and (gGameApp.ActiveInterface <> nil) then
+    Result := gGameApp.ActiveInterface.MyControls;
+end;
+
+// Controls the player can click: visible, enabled, not covered by another panel
+function IsNavTarget(aMaster: TKMMasterControl; C: TKMControl): Boolean;
+const
+  KINDS: array [0..9] of string = ('Button', 'CheckBox', 'Radio', 'TrackBar', 'DropBox', 'DropList',
+                                   'ListBox', 'ColumnBox', 'Edit', 'Tab');
+var
+  I: Integer;
+  hit: TKMControl;
+  cx, cy: Integer;
+begin
+  Result := False;
+  if not C.IsClickable or not C.Hitable or (C.Width < 6) or (C.Height < 6) then Exit;
+  if Assigned(C.OnClick) or Assigned(C.OnClickShift) or C.Focusable then
+    Result := True
+  else
+    for I := Low(KINDS) to High(KINDS) do
+      if Pos(KINDS[I], C.ClassName) > 0 then
+        Result := True;
+  if not Result then Exit;
+
+  // Covered by a dialog or panel on top?
+  cx := C.AbsLeft + C.Width div 2;
+  cy := C.AbsTop + C.Height div 2;
+  if (cx < 0) or (cy < 0) or (cx >= gVirtW) or (cy >= gVirtH) then Exit(False);
+  hit := aMaster.HitControl(cx, cy);
+  while (hit <> nil) and (hit <> C) do
+    hit := hit.Parent;
+  Result := hit = C;
+end;
+
+procedure CollectTargets(aMaster: TKMMasterControl; P: TKMPanel; var aList: TArray<TKMControl>);
+var
+  I: Integer;
+  C: TKMControl;
+begin
+  for I := 0 to P.ChildCount - 1 do
+  begin
+    C := P.Childs[I];
+    if not C.Visible then Continue;
+    if C is TKMPanel then
+      CollectTargets(aMaster, TKMPanel(C), aList)
+    else
+    if IsNavTarget(aMaster, C) then
+    begin
+      SetLength(aList, Length(aList) + 1);
+      aList[High(aList)] := C;
+    end;
+  end;
+end;
+
+// aDX, aDY: direction (-1, 0, 1). (0, 0) = nearest control.
+procedure NavigateMenu(aDX, aDY: Integer);
+var
+  master: TKMMasterControl;
+  list: TArray<TKMControl>;
+  I: Integer;
+  cx, cy, along, across, score, best: Single;
+  target: TKMControl;
+begin
+  master := MenuControls;
+  if (master = nil) or (master.MasterPanel = nil) then Exit;
+  list := nil;
+  CollectTargets(master, master.MasterPanel, list);
+  target := nil;
+  best := MaxSingle;
+  for I := 0 to High(list) do
+  begin
+    cx := list[I].AbsLeft + list[I].Width / 2 - gCursorX;
+    cy := list[I].AbsTop + list[I].Height / 2 - gCursorY;
+    if (aDX = 0) and (aDY = 0) then
+      score := Hypot(cx, cy)
+    else
+    begin
+      along := cx * aDX + cy * aDY;
+      across := Abs(cx * aDY) + Abs(cy * aDX);
+      if along < 8 then Continue;
+      score := along + 2.5 * across;
+    end;
+    if score < best then
+    begin
+      best := score;
+      target := list[I];
+    end;
+  end;
+  if target <> nil then
+    MoveCursorTo(target.AbsLeft + target.Width / 2, target.AbsTop + target.Height / 2);
+end;
+
+// True on the press and then repeatedly while held (after 9 frames, every 4 frames)
+function Repeated(const aIn: TVrInput; aBtn: LongWord): Boolean;
+begin
+  Result := False;
+  if aIn.Buttons and aBtn = 0 then
+  begin
+    if gRepeatBtn = aBtn then gRepeatBtn := 0;
+    Exit;
+  end;
+  if Pressed(aIn, aBtn) then
+  begin
+    gRepeatBtn := aBtn;
+    gRepeatFrames := 0;
+    Exit(True);
+  end;
+  if gRepeatBtn <> aBtn then Exit;
+  Inc(gRepeatFrames);
+  Result := (gRepeatFrames >= 9) and ((gRepeatFrames - 9) mod 4 = 0);
+end;
+
+// Menus: D-pad jumps between buttons, left stick moves the cursor too, L / R scroll lists
+procedure HandleMenuButtons(const aIn: TVrInput);
+begin
+  if kam_text_input_active <> 0 then Exit;
+  if Repeated(aIn, BTN_UP)    then if gCursorShown then NavigateMenu( 0, -1) else NavigateMenu(0, 0);
+  if Repeated(aIn, BTN_DOWN)  then if gCursorShown then NavigateMenu( 0,  1) else NavigateMenu(0, 0);
+  if Repeated(aIn, BTN_LEFT)  then if gCursorShown then NavigateMenu(-1,  0) else NavigateMenu(0, 0);
+  if Repeated(aIn, BTN_RIGHT) then if gCursorShown then NavigateMenu( 1,  0) else NavigateMenu(0, 0);
+  if Repeated(aIn, BTN_LTRIGGER or BTN_L1) then kam_wheel( 1, Round(gCursorX), Round(gCursorY));
+  if Repeated(aIn, BTN_RTRIGGER or BTN_R1) then kam_wheel(-1, Round(gCursorX), Round(gCursorY));
+end;
+
 // Right stick moves a mouse cursor (hover works: house / road placement previews follow it),
 // Cross = left button, Circle = right button. Touching the screen hides it.
-procedure HandleCursor(const aIn: TVrInput);
+// In menus the left stick moves it too.
+procedure HandleCursor(const aIn: TVrInput; aMenu: Boolean);
 var
   ax, ay: Single;
 begin
@@ -207,18 +353,16 @@ begin
 
   ax := Axis(aIn.RX);
   ay := Axis(aIn.RY);
+  if aMenu and (ax = 0) and (ay = 0) then
+  begin
+    ax := Axis(aIn.LX);
+    ay := Axis(aIn.LY);
+  end;
   if (ax <> 0) or (ay <> 0) then
   begin
     // Squared response: slow and precise near the center, fast at full tilt
-    gCursorX := gCursorX + Abs(ax) * ax * CURSOR_SPEED;
-    gCursorY := gCursorY + Abs(ay) * ay * CURSOR_SPEED;
-    if gCursorX < 0 then gCursorX := 0;
-    if gCursorY < 0 then gCursorY := 0;
-    if gCursorX > gVirtW - 1 then gCursorX := gVirtW - 1;
-    if gCursorY > gVirtH - 1 then gCursorY := gVirtH - 1;
-    gCursorShown := True;
     // Also enables edge scrolling: pushing the cursor against the screen border scrolls the map
-    kam_mouse(TOUCH_MOVE, MOUSE_LEFT, Round(gCursorX), Round(gCursorY));
+    MoveCursorTo(gCursorX + Abs(ax) * ax * CURSOR_SPEED, gCursorY + Abs(ay) * ay * CURSOR_SPEED);
   end;
 
   MouseButton(aIn, BTN_CROSS, MOUSE_LEFT);
@@ -255,7 +399,9 @@ begin
     if aIn.Buttons and (BTN_RTRIGGER or BTN_R1) <> 0 then vp.Zoom := vp.Zoom * ZOOM_STEP;
   end;
 
-  HandleCursor(aIn);
+  if vp = nil then
+    HandleMenuButtons(aIn);
+  HandleCursor(aIn, vp = nil);
 
   if Pressed(aIn, BTN_START) or Pressed(aIn, BTN_SQUARE) then
     kam_back;
@@ -348,6 +494,51 @@ begin
     end;
 end;
 
+// The game's own cursor (gauntlet, scroll arrows, ...) from GUI.rx, like the PC version.
+// Falls back to a plain arrow before the sprites are loaded.
+procedure DrawCursor;
+const
+  // Hotspot corrections from TKMSystem.MakeCursors
+  SF = 17; SH = 8;
+  CURSOR_OFFSET_X: array [TKMCursorImageType] of Integer = (0,0,20, 0, 0,-8, 9,0, 1,1,1,0,-1,-1,-1,0, SH,SF,SF,SF,SH, 0, 0,0, 0,0,0,27,0);
+  CURSOR_OFFSET_Y: array [TKMCursorImageType] of Integer = (0,9,10,18,20,44,13,0,-1,0,1,1, 1, 0,-1,0, 0 ,0 ,SH,SF,SF,SF,SH,0,28,0,0,28,0);
+var
+  kind: TKMCursorImageType;
+  idx: Integer;
+  hx, hy: Integer;
+  pivot: TKMPoint;
+begin
+  kind := kmcDefault;
+  if gSystem <> nil then
+    kind := gSystem.Cursor;
+  if kind = kmcInvisible then Exit;
+  if kind = kmcAnimatedDirSelector then
+    kind := kmcDefault;
+  idx := CURSOR_SPRITE_INDEX[kind];
+  if (gRes <> nil) and (gRes.Sprites <> nil) and (idx < Length(gGFXData[rxGui]))
+  and (idx < gRes.Sprites[rxGui].RXData.Count) and (gGFXData[rxGui, idx].Tex.TexID <> 0) then
+    with gGFXData[rxGui, idx] do
+    begin
+      pivot.X := gRes.Sprites[rxGui].RXData.Pivot[idx].X;
+      pivot.Y := gRes.Sprites[rxGui].RXData.Pivot[idx].Y;
+      hx := Max(-pivot.X + CURSOR_OFFSET_X[kind], 0);
+      hy := Max(-pivot.Y + CURSOR_OFFSET_Y[kind], 0);
+      vr_draw_sprite(Tex.TexID, Tex.u1, Tex.v1, Tex.u2, Tex.v2,
+                     Round(gCursorX) - hx, Round(gCursorY) - hy, PxWidth, PxHeight);
+    end
+  else
+    vr_draw_cursor(gCursorX, gCursorY);
+end;
+
+// Menus and loading screens run at 444 / 222 MHz (loading a map is CPU bound), the game at vita.cfg clocks
+procedure ApplyClocks;
+begin
+  if gInGame then
+    vr_set_clocks(gCpu, gGpu)
+  else
+    vr_set_clocks(444, 222);
+end;
+
 // Menus render at 1270x720 scaled down, the game map at the native 960x544 (like the Android host,
 // which uses a smaller minimum size in game)
 procedure UpdateScreenMode;
@@ -366,6 +557,7 @@ begin
   gVirtH := h;
   vr_gl_set_virtual(w, h);
   kam_resize(w, h);
+  ApplyClocks;
   LogLine(Format('[kam] screen %dx%d', [w, h]));
 end;
 
@@ -402,8 +594,10 @@ begin
   finally
     sl.Free;
   end;
-  vr_set_clocks(cpu, gpu);
-  LogLine(Format('[kam] config: fps %d, cpu %d, gpu %d', [gFpsCap, cpu, gpu]));
+  gCpu := cpu;
+  gGpu := gpu;
+  ApplyClocks;
+  LogLine(Format('[kam] config: fps %d, cpu %d, gpu %d in game (444 / 222 in menus and loading)', [gFpsCap, cpu, gpu]));
 end;
 
 procedure VitaMainRun;
@@ -413,6 +607,7 @@ var
   t0, t1, t2, tStart, tEngine, tSwap, tSlowest: Int64;
 begin
   LogLine('[kam] all units initialized, revision ' + GAME_REVISION);
+  vr_pin_main_thread;
   if vr_gl_init(VIRT_W, VIRT_H) = 0 then
   begin
     LogLine('[kam] vitaGL init failed');
@@ -450,7 +645,7 @@ begin
     gPrev := input;
     kam_frame;
     if gCursorShown then
-      vr_draw_cursor(gCursorX, gCursorY);
+      DrawCursor;
     // Debug: screenshots of the first seconds (ux0:data/kamremake/shot_N.bmp) when dbg_shots.txt exists
     if gShots and ((frames = 120) or (frames = 600)) then
       vr_gl_screenshot(PAnsiChar(AnsiString(DATA_DIR + 'shot_' + IntToStr(frames) + '.bmp')));

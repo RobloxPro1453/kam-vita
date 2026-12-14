@@ -29,12 +29,13 @@
 /* Main thread stack and newlib heap. KaM keeps its maps and resource tables in
  * the heap; vitaGL needs its own memory outside of it. */
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
-/* Uses the extended memory mode (param.sfo ATTRIBUTE2=12, ~365 MB for the app in Vita3K).
+/* Needs the extended memory mode: param.sfo ATTRIBUTE2=12 as an INTEGER (vita-mksfoex -d);
+ * as a string the console ignores it and gives ~256 MB in total (Vita3K ignores it either way).
  * newlib allocates this as one block before any constructor runs; if the block does not
- * fit, every malloc fails and the app aborts at boot (C2-12828-1 on a real Vita with 280 MB).
- * 224 MB leaves room for the code and vitaGL (which takes the rest). Town Tutorial: 71 MB
+ * fit, every malloc fails and the app aborts at boot (C2-12828-1).
+ * With the extended mode: 120 MB free with a 224 MB heap on a real Vita, so 256 MB leaves room for the code and vitaGL (which takes the rest). Town Tutorial: 71 MB
  * Pascal / 95 MB newlib in game, but loading peaks above 150 MB (160 MB ran out of memory). */
-int _newlib_heap_size_user = 224 * 1024 * 1024;
+int _newlib_heap_size_user = 256 * 1024 * 1024;
 
 /* The embedded RTL's StackTop reads this symbol. Stack checking (-Ct) is
  * off, so it only needs to exist. */
@@ -152,18 +153,45 @@ size_t vr_mem_size(void *p)
 
 typedef void *(*vr_thread_fn)(void *);
 
+/* The main thread runs on CPU core 0 (vr_pin_main_thread); worker threads (resource loader,
+ * campaign scanner, ...) go to cores 1 and 2, so they no longer slow the main thread down. */
+#define CORE_MAIN    0x10000              /* SCE_KERNEL_CPU_MASK_USER_0 */
+#define CORE_WORKERS (0x20000 | 0x40000)  /* USER_1 | USER_2 */
+
+void vr_pin_main_thread(void)
+{
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), CORE_MAIN);
+}
+
+struct thread_start { vr_thread_fn fn; void *arg; };
+
+static void *thread_trampoline(void *p)
+{
+    struct thread_start st = *(struct thread_start *)p;
+    free(p);
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), CORE_WORKERS);
+    return st.fn(st.arg);
+}
+
 int vr_thread_create(vr_thread_fn fn, void *arg, unsigned stack, uintptr_t *out_id)
 {
     pthread_t t;
     pthread_attr_t attr;
+    struct thread_start *st = malloc(sizeof(*st));
+    if (!st)
+        return -1;
+    st->fn = fn;
+    st->arg = arg;
     pthread_attr_init(&attr);
     if (stack < 256 * 1024)
         stack = 256 * 1024;
     pthread_attr_setstacksize(&attr, stack);
-    int r = pthread_create(&t, &attr, fn, arg);
+    int r = pthread_create(&t, &attr, thread_trampoline, st);
     pthread_attr_destroy(&attr);
-    if (r != 0)
+    if (r != 0) {
+        free(st);
         return r;
+    }
     *out_id = (uintptr_t)t;
     return 0;
 }

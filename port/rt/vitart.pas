@@ -70,6 +70,8 @@ function  vr_event_wait(e: Pointer; timeout_ms: LongInt): LongInt; cdecl; extern
 function VGetMem(Size: PtrUInt): Pointer;
 begin
   Result := vr_mem_get(Size);
+  if (Result = nil) and (Size > 0) then
+    RunError(203); // out of memory: becomes EOutOfMemory instead of a crash on a nil pointer
 end;
 
 function VFreeMem(p: Pointer): PtrUInt;
@@ -85,7 +87,7 @@ end;
 
 function VAllocMem(Size: PtrUInt): Pointer;
 begin
-  Result := vr_mem_get(Size);
+  Result := VGetMem(Size);
   if Result <> nil then
     FillChar(Result^, Size, 0);
 end;
@@ -98,7 +100,12 @@ begin
     p := nil;
   end
   else
-    p := vr_mem_realloc(p, Size);
+  begin
+    Result := vr_mem_realloc(p, Size);
+    if Result = nil then
+      RunError(203); // p stays valid
+    p := Result;
+  end;
   Result := p;
 end;
 

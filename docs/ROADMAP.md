@@ -145,6 +145,25 @@ Goal: every KaM unit compiles with `ppcrossarm`, and the linked ELF boots to the
   the normal 256 MB, not the extended ~365 MB (Vita3K ignores the attribute). Fixed with `-d ATTRIBUTE2=12`
   (integer, like GTA SA / Vampire Survivors VPKs). The vitaGL splash (logo + hex shader hash) is vitaGL
   compiling shaders on first start.
+- **Runs on the real Vita** after that fix (2026-12-14): free user memory 120 MB with a 224 MB heap,
+  Town Tutorial in game at 30 fps, engine ~18 ms per frame at 333 MHz.
+- Owner feedback round 3 and fixes (same day):
+  - Turkish crashed (dump: `SetLength` of a 16 MB atlas in `TKMSpritePack.PrepareAtlases` got nil while the
+    locale switch reloaded fonts and `Units.rxa` loaded in the background): heap 224 to 256 MB; the runtime's
+    GetMem / ReAllocMem now `RunError(203)` (EOutOfMemory) instead of returning nil.
+  - Slow loading (real Vita log: tileset + `GenerateTerrainTransitions` to fonts 8.7 s, fonts 2.4 s, `Units.rxa`
+    7.5 s, campaign scanner 48 s in the background, map start 16.6 s): `KM_VitaZ.pas` replaces paszlib's
+    `TDecompressionStream` with C zlib for .rxx / .rxa / fonts (Vita3K: fonts 186 ms); worker threads are
+    pinned to cores 1-2 and the main thread to core 0 (`vr_thread_create` trampoline); menus and loading run
+    at 444 / 222 MHz, the game at the vita.cfg clocks. New log lines `Locale texts loaded` / `Sounds loaded`
+    to find the rest of the 8.7 s gap.
+  - D-pad menu navigation: D-pad jumps the cursor to the nearest clickable control in that direction
+    (`NavigateMenu`: visible, enabled, not covered, button-like classes), auto-repeat, left stick moves the
+    cursor in menus, L / R = mouse wheel (lists). In game the D-pad still scrolls the map.
+  - Cursor: the game's own cursors from GUI.rx (gauntlet, scroll arrows, ...) via `gSystem.Cursor`,
+    drawn by `vr_draw_sprite` with the PC hotspot offsets.
+  - Next from the real Vita: check the new load times in `Logs/KaM_*.log`, in-game engine time (18 ms),
+    autosave stall (1.7 s frame), "Failed to initialize the music playback device" in the KaM log.
 - LiveArea background did not show: the template had content-rev 1 (cached); now style a5, content-rev 3.
 - How the dump was read: get the `.psp2dmp` over USB (VitaShell, `ux0:data/`), parse it with vita-parse-core
   (github.com/xyzz/vita-parse-core, needs `port/kam/out/kamvita.elf` from the same build), then addr2line the PC.

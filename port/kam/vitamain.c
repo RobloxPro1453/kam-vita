@@ -33,6 +33,42 @@ extern void vr_log_printf(const char *fmt, ...);
 static float g_sx = 1.0f, g_sy = 1.0f;
 static int g_vw = SCREEN_W, g_vh = SCREEN_H;
 
+/* ---- zlib inflate for KM_VitaZ.pas (C zlib is several times faster than paszlib) ---- */
+#include <zlib.h>
+
+void *vr_inflate_new(void)
+{
+    z_stream *z = calloc(1, sizeof(*z));
+    if (z && inflateInit(z) != Z_OK) {
+        free(z);
+        z = NULL;
+    }
+    return z;
+}
+
+/* Inflates from in into out. *used = input bytes consumed, returns output bytes.
+ * *status: 0 = more to come, 1 = stream end, -1 = error. */
+int vr_inflate(void *s, const void *in, int in_len, int *used, void *out, int out_len, int *status)
+{
+    z_stream *z = s;
+    z->next_in = (Bytef *)in;
+    z->avail_in = in_len;
+    z->next_out = out;
+    z->avail_out = out_len;
+    int r = inflate(z, Z_NO_FLUSH);
+    *used = in_len - z->avail_in;
+    *status = r == Z_STREAM_END ? 1 : (r == Z_OK || r == Z_BUF_ERROR) ? 0 : -1;
+    if (*status < 0)
+        vr_log_printf("[zlib] inflate error %d\n", r);
+    return out_len - z->avail_out;
+}
+
+void vr_inflate_free(void *s)
+{
+    inflateEnd(s);
+    free(s);
+}
+
 static void w_glViewport(GLint x, GLint y, GLsizei w, GLsizei h)
 {
     glViewport((GLint)(x * g_sx), (GLint)(y * g_sy), (GLsizei)(w * g_sx + 0.5f), (GLsizei)(h * g_sy + 0.5f));
@@ -314,6 +350,47 @@ void vr_draw_cursor(float x, float y)
         glEnable(GL_SCISSOR_TEST);
     if (depth)
         glEnable(GL_DEPTH_TEST);
+    tex_apply();
+}
+
+/* Draws a sprite from an engine texture (the game's gauntlet cursor) at virtual x, y, size w x h. */
+void vr_draw_sprite(unsigned tex, float u1, float v1, float u2, float v2, float x, float y, float w, float h)
+{
+    float x1 = x * g_sx, y1 = y * g_sy, x2 = (x + w) * g_sx, y2 = (y + h) * g_sy;
+    GLint vp[4];
+    GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST), depth = glIsEnabled(GL_DEPTH_TEST);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    glViewport(0, 0, SCREEN_W, SCREEN_H);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glEnable(GL_TEXTURE_2D);
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glOrtho(0, SCREEN_W, SCREEN_H, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    glColor4f(1, 1, 1, 1);
+    glBegin(GL_QUADS);
+    glTexCoord2f(u1, v1); glVertex2f(x1, y1);
+    glTexCoord2f(u2, v1); glVertex2f(x2, y1);
+    glTexCoord2f(u2, v2); glVertex2f(x2, y2);
+    glTexCoord2f(u1, v2); glVertex2f(x1, y2);
+    glEnd();
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glViewport(vp[0], vp[1], vp[2], vp[3]);
+    if (scissor)
+        glEnable(GL_SCISSOR_TEST);
+    if (depth)
+        glEnable(GL_DEPTH_TEST);
+    glBindTexture(GL_TEXTURE_2D, g_tex_bound[g_unit]);
     tex_apply();
 }
 
