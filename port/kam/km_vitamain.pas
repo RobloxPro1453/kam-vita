@@ -34,6 +34,8 @@ type
     X0, Y0, X1, Y1: Single;
     Buttons: LongWord;
     LX, LY, RX, RY: LongInt;
+    BackTouches: LongInt; // rear touch pad
+    BX, BY: Single;
   end;
 
 function vr_gl_init(aW, aH: LongInt): LongInt; cdecl; external name 'vr_gl_init';
@@ -61,6 +63,7 @@ const
   SCROLL_SPEED = 10;     // map scroll, virtual pixels per frame at full stick
   ZOOM_STEP = 1.02;      // zoom factor per frame while L/R is held
   CURSOR_SPEED = 16;     // cursor, virtual pixels per frame at full right stick
+  REAR_GAIN = 1.6;       // rear touch pad: cursor pixels per finger pixel (like a laptop touchpad)
   MOUSE_LEFT = 0; MOUSE_RIGHT = 1;
 
 var
@@ -323,16 +326,25 @@ begin
   Result := (gRepeatFrames >= 9) and ((gRepeatFrames - 9) mod 4 = 0);
 end;
 
-// Menus: D-pad jumps between buttons, left stick moves the cursor too, L / R scroll lists
-procedure HandleMenuButtons(const aIn: TVrInput);
+// D-pad jumps between buttons (menus, and the sidebar / dialogs in game). In menus L / R scroll lists.
+procedure HandleNavButtons(const aIn: TVrInput; aMenu: Boolean);
 begin
   if kam_text_input_active <> 0 then Exit;
   if Repeated(aIn, BTN_UP)    then if gCursorShown then NavigateMenu( 0, -1) else NavigateMenu(0, 0);
   if Repeated(aIn, BTN_DOWN)  then if gCursorShown then NavigateMenu( 0,  1) else NavigateMenu(0, 0);
   if Repeated(aIn, BTN_LEFT)  then if gCursorShown then NavigateMenu(-1,  0) else NavigateMenu(0, 0);
   if Repeated(aIn, BTN_RIGHT) then if gCursorShown then NavigateMenu( 1,  0) else NavigateMenu(0, 0);
+  if not aMenu then Exit;
   if Repeated(aIn, BTN_LTRIGGER or BTN_L1) then kam_wheel( 1, Round(gCursorX), Round(gCursorY));
   if Repeated(aIn, BTN_RTRIGGER or BTN_R1) then kam_wheel(-1, Round(gCursorX), Round(gCursorY));
+end;
+
+// Rear touch pad works like a laptop touchpad: sliding a finger moves the cursor
+procedure HandleRearPad(const aIn: TVrInput);
+begin
+  if (aIn.BackTouches > 0) and (gPrev.BackTouches > 0) and (aIn.Touches = 0) then
+    if (aIn.BX <> gPrev.BX) or (aIn.BY <> gPrev.BY) then
+      MoveCursorTo(gCursorX + (aIn.BX - gPrev.BX) * REAR_GAIN, gCursorY + (aIn.BY - gPrev.BY) * REAR_GAIN);
 end;
 
 // Right stick moves a mouse cursor (hover works: house / road placement previews follow it),
@@ -365,11 +377,13 @@ begin
     MoveCursorTo(gCursorX + Abs(ax) * ax * CURSOR_SPEED, gCursorY + Abs(ay) * ay * CURSOR_SPEED);
   end;
 
+  HandleRearPad(aIn);
   MouseButton(aIn, BTN_CROSS, MOUSE_LEFT);
   MouseButton(aIn, BTN_CIRCLE, MOUSE_RIGHT);
 end;
 
-// Physical buttons: left stick / D-pad scroll the map, L/R zoom, right stick + Cross / Circle = mouse,
+// Physical buttons: left stick scrolls the map, D-pad walks the sidebar buttons, L/R zoom,
+// right stick / rear touch pad + Cross / Circle = mouse,
 // Start / Square = Escape (menu, back), Triangle = go to the last alert, Select = pause
 procedure HandleButtons(const aIn: TVrInput);
 var
@@ -382,10 +396,6 @@ begin
   begin
     dx := Axis(aIn.LX);
     dy := Axis(aIn.LY);
-    if aIn.Buttons and BTN_LEFT <> 0 then dx := -1;
-    if aIn.Buttons and BTN_RIGHT <> 0 then dx := 1;
-    if aIn.Buttons and BTN_UP <> 0 then dy := -1;
-    if aIn.Buttons and BTN_DOWN <> 0 then dy := 1;
     if (dx <> 0) or (dy <> 0) then
     begin
       // SCROLL_SPEED screen pixels per frame at full tilt, whatever the zoom
@@ -399,8 +409,7 @@ begin
     if aIn.Buttons and (BTN_RTRIGGER or BTN_R1) <> 0 then vp.Zoom := vp.Zoom * ZOOM_STEP;
   end;
 
-  if vp = nil then
-    HandleMenuButtons(aIn);
+  HandleNavButtons(aIn, vp = nil);
   HandleCursor(aIn, vp = nil);
 
   if Pressed(aIn, BTN_START) or Pressed(aIn, BTN_SQUARE) then

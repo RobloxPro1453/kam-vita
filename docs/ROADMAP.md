@@ -171,3 +171,21 @@ Goal: every KaM unit compiles with `ppcrossarm`, and the linked ELF boots to the
 - How the dump was read: get the `.psp2dmp` over USB (VitaShell, `ux0:data/`), parse it with vita-parse-core
   (github.com/xyzz/vita-parse-core, needs `port/kam/out/kamvita.elf` from the same build), then addr2line the PC.
   Keep the ELF of every VPK given to the owner.
+
+## Round 4 (2026-12-14): real-Vita log of round 3
+- Turkish crashed a few seconds after the switch (dump: `TKMImage.Paint`, menu background, `gGFXData[rxGuiMain]`
+  read as nil while `ManageAsyncResLoader` repainted). Root: `ToggleLocale` force-restarted the async game
+  resource loader mid-`Units` load. Vita build no longer restarts it (sprites don't depend on the locale);
+  `TKMImage.Paint` also skips sprites that are not loaded.
+- Load times (real Vita, round 3): locale texts 6.6 s (all ~25 libx parsed), Units 13.6 s (2 s load + atlas
+  packing), campaign scan 16-48 s, autosave 1.8 s frame every minute.
+  - `TKMTextLibraryMulti.LoadLocale` reads only the user / fallback / default locales (also campaigns);
+    libx lines skip the UTF16-UTF8-UTF16 escape round trip, `TextToArray` grows geometrically.
+  - Atlas packing: quicksort instead of O(n^2) sort, bin tree prunes full branches (`fMaxW/fMaxH`, same
+    layout), `CopySpritesToAtlas` copies rows with `Move` (same pixels as the per-pixel loop).
+  - Saves: `KM_VitaZ.TCompressionStream` (C zlib level 1, lossless) replaces paszlib's compressor;
+    `TDecompressionStream` now seeks back over unread input on destroy (saves have data after blocks).
+- Controls: in game the D-pad walks the sidebar / dialog buttons (left stick scrolls the map); the rear
+  touch pad moves the cursor like a laptop touchpad (`REAR_GAIN`), Cross / Circle click.
+- Verified in Vita3K: Turkish boot, Town Tutorial renders as before, D-pad snaps to sidebar buttons.
+  Not yet measured on the real Vita.

@@ -69,6 +69,40 @@ void vr_inflate_free(void *s)
     free(s);
 }
 
+/* Deflate for saves (FPC's paszlib compressor stalled autosaves for ~1.8 s). level -1..9 */
+void *vr_deflate_new(int level)
+{
+    z_stream *z = calloc(1, sizeof(*z));
+    if (z && deflateInit(z, level) != Z_OK) {
+        free(z);
+        z = NULL;
+    }
+    return z;
+}
+
+/* Deflates in (finish != 0: no more input after this). *used = input consumed, returns output bytes.
+ * *status: 0 = call again / ok, 1 = stream end, -1 = error. */
+int vr_deflate(void *s, const void *in, int in_len, int *used, void *out, int out_len, int finish, int *status)
+{
+    z_stream *z = s;
+    z->next_in = (Bytef *)in;
+    z->avail_in = in_len;
+    z->next_out = out;
+    z->avail_out = out_len;
+    int r = deflate(z, finish ? Z_FINISH : Z_NO_FLUSH);
+    *used = in_len - z->avail_in;
+    *status = r == Z_STREAM_END ? 1 : (r == Z_OK || r == Z_BUF_ERROR) ? 0 : -1;
+    if (*status < 0)
+        vr_log_printf("[zlib] deflate error %d\n", r);
+    return out_len - z->avail_out;
+}
+
+void vr_deflate_free(void *s)
+{
+    deflateEnd(s);
+    free(s);
+}
+
 static void w_glViewport(GLint x, GLint y, GLsizei w, GLsizei h)
 {
     glViewport((GLint)(x * g_sx), (GLint)(y * g_sy), (GLsizei)(w * g_sx + 0.5f), (GLsizei)(h * g_sy + 0.5f));
@@ -294,6 +328,7 @@ int vr_gl_init(int vw, int vh)
     if (!vglInitExtended(8 * 1024 * 1024, SCREEN_W, SCREEN_H, 16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE))
         sceClibPrintf("[gl] vglInitExtended returned false, continuing\n");
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
+    sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     return 1;
 }
@@ -405,6 +440,8 @@ typedef struct {
     float x0, y0, x1, y1;
     unsigned buttons; /* SCE_CTRL_* bits held */
     int lx, ly, rx, ry;
+    int back_touches; /* rear touch points (0..2) */
+    float bx, by;     /* first rear point, virtual screen scale */
 } vr_input;
 
 void vr_input_poll(vr_input *in)
@@ -421,6 +458,14 @@ void vr_input_poll(vr_input *in)
         if (in->touches > 1) {
             in->x1 = t.report[1].x * (float)g_vw / TOUCH_W;
             in->y1 = t.report[1].y * (float)g_vh / TOUCH_H;
+        }
+    }
+    if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &t, 1) > 0) {
+        in->back_touches = t.reportNum > 2 ? 2 : t.reportNum;
+        if (in->back_touches > 0) {
+            /* Rear panel spans the same width as the front one, fewer rows: same scale keeps it 1:1 */
+            in->bx = t.report[0].x * (float)g_vw / TOUCH_W;
+            in->by = t.report[0].y * (float)g_vh / TOUCH_H;
         }
     }
     if (sceCtrlPeekBufferPositive(0, &c, 1) > 0) {

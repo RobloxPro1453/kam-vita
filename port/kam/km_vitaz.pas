@@ -5,7 +5,7 @@ unit KM_VitaZ;
 {$MODE Delphi}
 interface
 uses
-  Classes, SysUtils;
+  Classes, SysUtils, zstream;
 
 type
   TDecompressionStream = class(TStream)
@@ -23,6 +23,22 @@ type
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
   end;
 
+  // Write-only deflate stream; level as zstream's TCompressionLevel
+  TCompressionStream = class(TStream)
+  private
+    fDest: TStream;
+    fZ: Pointer;
+    fBuf: array of Byte;
+    fPos: Int64;
+    procedure Pump(aIn: Pointer; aLen: Integer; aFinish: Boolean);
+  public
+    constructor Create(aLevel: TCompressionLevel; aDest: TStream);
+    destructor Destroy; override;
+    function Write(const Buffer; Count: Longint): Longint; override;
+    function Read(var Buffer; Count: Longint): Longint; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  end;
+
 implementation
 
 const
@@ -32,6 +48,10 @@ function vr_inflate_new: Pointer; cdecl; external;
 function vr_inflate(s: Pointer; aIn: Pointer; aInLen: Integer; out aUsed: Integer;
   aOut: Pointer; aOutLen: Integer; out aStatus: Integer): Integer; cdecl; external;
 procedure vr_inflate_free(s: Pointer); cdecl; external;
+function vr_deflate_new(aLevel: Integer): Pointer; cdecl; external;
+function vr_deflate(s: Pointer; aIn: Pointer; aInLen: Integer; out aUsed: Integer;
+  aOut: Pointer; aOutLen: Integer; aFinish: Integer; out aStatus: Integer): Integer; cdecl; external;
+procedure vr_deflate_free(s: Pointer); cdecl; external;
 
 
 constructor TDecompressionStream.Create(aSource: TStream);
@@ -49,6 +69,10 @@ destructor TDecompressionStream.Destroy;
 begin
   if fZ <> nil then
     vr_inflate_free(fZ);
+  // Give back input read past the end of the zlib data (like paszlib does): saves keep
+  // more data after a compressed block
+  if fAvail > 0 then
+    fSource.Seek(-fAvail, soCurrent);
   inherited;
 end;
 
@@ -110,6 +134,76 @@ begin
       Break;
   end;
   Result := fPos;
+end;
+
+
+{ TCompressionStream }
+constructor TCompressionStream.Create(aLevel: TCompressionLevel; aDest: TStream);
+begin
+  inherited Create;
+  fDest := aDest;
+  SetLength(fBuf, IN_BUF);
+  // Lossless either way: level 1 is several times faster than 6 for a few % bigger saves
+  if aLevel = clNone then
+    fZ := vr_deflate_new(0)
+  else
+    fZ := vr_deflate_new(1);
+  if fZ = nil then
+    raise EStreamError.Create('zlib init failed');
+end;
+
+
+destructor TCompressionStream.Destroy;
+begin
+  if fZ <> nil then
+  begin
+    Pump(nil, 0, True);
+    vr_deflate_free(fZ);
+  end;
+  inherited;
+end;
+
+
+procedure TCompressionStream.Pump(aIn: Pointer; aLen: Integer; aFinish: Boolean);
+var
+  p: PByte;
+  got, used, st: Integer;
+begin
+  p := aIn;
+  repeat
+    got := vr_deflate(fZ, p, aLen, used, @fBuf[0], IN_BUF, Ord(aFinish), st);
+    Inc(p, used);
+    Dec(aLen, used);
+    if got > 0 then
+      fDest.WriteBuffer(fBuf[0], got);
+    if st < 0 then
+      raise EStreamError.Create('zlib deflate failed');
+    // Not finishing: done once input is used up and the output buffer had room
+  until (st = 1) or (not aFinish and (aLen = 0) and (got < IN_BUF));
+end;
+
+
+function TCompressionStream.Write(const Buffer; Count: Longint): Longint;
+begin
+  if Count > 0 then
+    Pump(@Buffer, Count, False);
+  Inc(fPos, Count);
+  Result := Count;
+end;
+
+
+function TCompressionStream.Read(var Buffer; Count: Longint): Longint;
+begin
+  raise EStreamError.Create('TCompressionStream: read');
+end;
+
+
+function TCompressionStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  if (Offset = 0) and (Origin = soCurrent) then
+    Result := fPos
+  else
+    raise EStreamError.Create('TCompressionStream: seek');
 end;
 
 end.

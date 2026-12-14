@@ -1,3 +1,44 @@
+diff --git a/src/KM_GameApp.pas b/src/KM_GameApp.pas
+index 903e719..9f968cc 100644
+--- a/src/KM_GameApp.pas
++++ b/src/KM_GameApp.pas
+@@ -346,7 +346,9 @@ begin
+   //Force reload game resources, if they during loading process,
+   //as that could cause an error in the loading thread
+   //(did not figure it out why. Its easier just to reload game resources in that rare case)
+-  {$IFDEF LOAD_GAME_RES_ASYNC}
++  // Vita: sprites don't depend on the locale. Killing the loader mid-file and starting over
++  // cost ~10 s and crashed the menu a few seconds later, so let it carry on.
++  {$IF defined(LOAD_GAME_RES_ASYNC) and not defined(VITA)}
+   if gGameSettings.AsyncGameResLoader and not gRes.Sprites.GameResLoadCompleted then
+     gRes.LoadGameResources(gGameSettings.GFX.AlphaShadows, True);
+   {$ENDIF}
+diff --git a/src/common/KM_CommonClasses.pas b/src/common/KM_CommonClasses.pas
+index 5d7b2aa..76718dc 100644
+--- a/src/common/KM_CommonClasses.pas
++++ b/src/common/KM_CommonClasses.pas
+@@ -404,6 +404,7 @@ uses
+   Math,
+   {$IFDEF WDC} System.NetEncoding, {$ENDIF}
+   {$IFDEF FPC} zstream, base64, {$ENDIF}
++  {$IFDEF VITA} KM_VitaZ, {$ENDIF}
+   {$IFDEF WDC} ZLib, {$ENDIF}
+   KM_CommonUtils, KM_Defaults;
+ 
+diff --git a/src/controls/KM_ControlsBase.pas b/src/controls/KM_ControlsBase.pas
+index 8241482..406b062 100644
+--- a/src/controls/KM_ControlsBase.pas
++++ b/src/controls/KM_ControlsBase.pas
+@@ -530,6 +530,9 @@ var
+ begin
+   inherited;
+   if fTexID = 0 then Exit; //No picture to draw
++  {$IFDEF VITA}
++  if fTexID >= Length(gGFXData[fRX]) then Exit; //Sprite pack not (re)loaded yet
++  {$ENDIF}
+ 
+   if ClipToBounds then
+   begin
 diff --git a/src/ext/OggVorbis/Codec.pas b/src/ext/OggVorbis/Codec.pas
 index b402606..c3840ca 100644
 --- a/src/ext/OggVorbis/Codec.pas
@@ -81,6 +122,12 @@ index 7e7c5c7..54f197e 100644
  
  function LoadLibrary(Name : PChar) : TALLibHandle;
  begin
+diff --git a/src/ext/pascalscript_submodule b/src/ext/pascalscript_submodule
+--- a/src/ext/pascalscript_submodule
++++ b/src/ext/pascalscript_submodule
+@@ -1 +1 @@
+-Subproject commit ce8590dd7b9cf48fd0e446731989603e09e239b8
++Subproject commit ce8590dd7b9cf48fd0e446731989603e09e239b8-dirty
 diff --git a/src/hands/KM_HandLogistics.pas b/src/hands/KM_HandLogistics.pas
 index 3742777..df7f843 100644
 --- a/src/hands/KM_HandLogistics.pas
@@ -156,10 +203,20 @@ index f8b176a..d2b4cd9 100644
  const
    FONT_INFO: array [TKMFont] of TKMFontInfo = (
 diff --git a/src/res/KM_ResSprites.pas b/src/res/KM_ResSprites.pas
-index 2913a78..2cdc0d4 100644
+index 2913a78..9f50a0a 100644
 --- a/src/res/KM_ResSprites.pas
 +++ b/src/res/KM_ResSprites.pas
-@@ -248,6 +248,7 @@ uses
+@@ -50,6 +50,9 @@ type
+ 
+     {$IFNDEF NO_OGL}
+     procedure SetGFXData(aTexID: Cardinal; aSpriteInfo: TKMBinItem; aAtlasType: TKMSpriteAtlasType);
++    {$IFDEF VITA}
++    procedure CopySpritesToAtlas(const aBin: TKMBinItem; aMode: TKMSpriteAtlasType; var aAtlas: TKMCardinalArray);
++    {$ENDIF}
+     procedure PrepareAtlases(aSpriteInfo: TBinArray; aMode: TKMSpriteAtlasType; aTexType: TKMTexFormat; var aBaseRAM, aColorRAM, aTexCount: Cardinal;
+                              aFillGFXData: Boolean = True; aOnCheckTerminated: TBooleanFuncSimple = nil);
+     {$ENDIF}
+@@ -248,6 +251,7 @@ uses
  
    {$ENDIF}
    KM_SoftShadows, KM_Resource, KM_ResUnits,
@@ -167,6 +224,177 @@ index 2913a78..2cdc0d4 100644
    {$IFNDEF NO_OGL}
    KM_Render,
    {$ENDIF}
+@@ -1437,6 +1441,56 @@ begin
+ end;
+ 
+ 
++{$IFDEF VITA}
++{$POINTERMATH ON}
++// Copy every sprite of one bin into its atlas, then replicate edge pixels into the padding.
++// Produces exactly what the generic per-pixel loop in PrepareAtlases does.
++procedure TKMSpritePack.CopySpritesToAtlas(const aBin: TKMBinItem; aMode: TKMSpriteAtlasType; var aAtlas: TKMCardinalArray);
++var
++  K, L, M, ID, W, SW, SH: Integer;
++  dst: PCardinal;
++  src: PByte;
++begin
++  W := aBin.Width;
++  for K := 0 to High(aBin.Sprites) do
++  begin
++    ID := aBin.Sprites[K].SpriteID;
++    SW := fRXData.Size[ID].X;
++    SH := fRXData.Size[ID].Y;
++    if (SW = 0) or (SH = 0) then Continue;
++
++    for L := 0 to SH - 1 do
++    begin
++      dst := @aAtlas[(aBin.Sprites[K].OriginY + L) * W + aBin.Sprites[K].OriginX];
++      if aMode = saBase then
++        Move(fRXData.RGBA[ID, L * SW], dst^, SW * SizeOf(Cardinal))
++      else
++      begin
++        src := @fRXData.Mask[ID, L * SW];
++        for M := 0 to SW - 1 do
++          dst[M] := $FFFFFF or (Cardinal(src[M]) shl 24);
++      end;
++
++      if fPad > 0 then
++      begin
++        dst[-1] := dst[0];
++        dst[SW] := dst[SW - 1];
++      end;
++    end;
++
++    if fPad > 0 then
++    begin
++      // Top and bottom padding rows, corners included (row copy covers -1..SW)
++      dst := @aAtlas[aBin.Sprites[K].OriginY * W + aBin.Sprites[K].OriginX - 1];
++      Move(dst^, (dst - W)^, (SW + 2) * SizeOf(Cardinal));
++      dst := dst + (SH - 1) * W;
++      Move(dst^, (dst + W)^, (SW + 2) * SizeOf(Cardinal));
++    end;
++  end;
++end;
++{$ENDIF}
++
++
+ procedure TKMSpritePack.PrepareAtlases(aSpriteInfo: TBinArray; aMode: TKMSpriteAtlasType; aTexType: TKMTexFormat; var aBaseRAM, aColorRAM, aTexCount: Cardinal;
+                                        aFillGFXData: Boolean = True; aOnCheckTerminated: TBooleanFuncSimple = nil);
+ var
+@@ -1458,6 +1512,12 @@ begin
+     SetLength(atlasData, 0);
+     SetLength(atlasData, aSpriteInfo[I].Width * aSpriteInfo[I].Height);
+ 
++    {$IFDEF VITA}
++    // Same result as the per-pixel loop below, but row by row (Move) - ~10x faster on ARM
++    if not OUTLINE_ALL_SPRITES then
++      CopySpritesToAtlas(aSpriteInfo[I], aMode, atlasData)
++    else
++    {$ENDIF}
+     //Copy sprite to Atlas
+     for K := 0 to High(aSpriteInfo[I].Sprites) do
+     begin
+diff --git a/src/res/KM_ResTexts.pas b/src/res/KM_ResTexts.pas
+index c12f560..a505da8 100644
+--- a/src/res/KM_ResTexts.pas
++++ b/src/res/KM_ResTexts.pas
+@@ -94,10 +94,12 @@ procedure TKMTextLibraryCommon.LoadLIBXFile(const FilePath: string; var aArray:
+   var
+     P, start: PWideChar;
+     S: UnicodeString;
++    {$IFDEF VITA}cnt: Integer;{$ENDIF}
+   begin
+     SetLength(Result, 0);
+     P := Pointer(aText);
+     if P = nil then Exit;
++    {$IFDEF VITA}cnt := 0;{$ENDIF}
+ 
+     // This is a lot faster than using StrPos/AnsiStrPos when
+     // LineBreak is the default (#13#10)
+@@ -107,13 +109,57 @@ procedure TKMTextLibraryCommon.LoadLIBXFile(const FilePath: string; var aArray:
+       while not KromUtils.CharInSet(P^, [#0, #10, #13]) do Inc(P);
+       SetString(S, start, P - start);
+ 
++      {$IFDEF VITA}
++      // Grow geometrically: one realloc per line is quadratic on big libx files
++      if cnt >= Length(Result) then
++        SetLength(Result, cnt * 2 + 256);
++      Result[cnt] := S;
++      Inc(cnt);
++      {$ELSE}
+       SetLength(Result, Length(Result) + 1);
+       Result[High(Result)] := S;
++      {$ENDIF}
+ 
+       if P^ = #13 then Inc(P);
+       if P^ = #10 then Inc(P);
+     end;
++    {$IFDEF VITA}SetLength(Result, cnt);{$ENDIF}
+   end;
++
++  {$IFDEF VITA}
++  // '\n' -> EOL, '\\' -> '\' (case-insensitive, same as the StringReplace pair below)
++  function UnescapeLibx(const aStr: UnicodeString): UnicodeString;
++  var
++    I, N: Integer;
++  begin
++    SetLength(Result, Length(aStr) * Length(EolW));
++    N := 0;
++    I := 1;
++    while I <= Length(aStr) do
++    begin
++      if (aStr[I] = '\') and (I < Length(aStr)) and ((aStr[I+1] = 'n') or (aStr[I+1] = 'N')) then
++      begin
++        Move(PWideChar(UnicodeString(EolW))^, Result[N + 1], Length(EolW) * SizeOf(WideChar));
++        Inc(N, Length(EolW));
++        Inc(I, 2);
++      end
++      else
++      if (aStr[I] = '\') and (I < Length(aStr)) and (aStr[I+1] = '\') then
++      begin
++        Inc(N);
++        Result[N] := '\';
++        Inc(I, 2);
++      end
++      else
++      begin
++        Inc(N);
++        Result[N] := aStr[I];
++        Inc(I);
++      end;
++    end;
++    SetLength(Result, N);
++  end;
++  {$ENDIF}
+ var
+   tmp: TUnicodeStringArray;
+   langCode: AnsiString;
+@@ -174,7 +220,12 @@ begin
+     s := StringReplace(s, '\n', EolW, [rfReplaceAll, rfIgnoreCase]); // EOL
+     s := StringReplace(s, '\\', '\', [rfReplaceAll, rfIgnoreCase]); // Slash
+     {$ENDIF}
+-    {$IFDEF FPC}
++    {$IFDEF VITA}
++    // Most lines have no escapes: skip the UTF16-UTF8-UTF16 round trip for them
++    if Pos('\', s) > 0 then
++      s := UnescapeLibx(s);
++    {$ENDIF}
++    {$IF defined(FPC) and not defined(VITA)}
+     // In FPC StringReplace only works for UTF8/Ansi strings
+     tmpA := UTF16toUTF8(s);
+     tmpA := StringReplace(tmpA, '\n', EolW, [rfReplaceAll, rfIgnoreCase]); // EOL
+@@ -323,6 +374,11 @@ begin
+   SetLength(fTexts, gResLocales.Count);
+ 
+   for I := 0 to gResLocales.Count - 1 do
++    {$IFDEF VITA}
++    // Only the user/fallback/default locales are ever read (GetTexts uses fPref):
++    // parsing all ~25 translations cost 6.6 s at boot and slowed every campaign scan
++    if (I = fPref[0]) or (I = fPref[1]) or (I = fPref[2]) then
++    {$ENDIF}
+     LoadLIBXFile(Format(aPathTemplate, [gResLocales[I].Code]), fTexts[I], aFullScan);
+ end;
+ 
 diff --git a/src/res/KM_Resource.pas b/src/res/KM_Resource.pas
 index 11a8f37..ac57264 100644
 --- a/src/res/KM_Resource.pas
@@ -234,6 +462,135 @@ index 2357eff..7740569 100644
  
  
  // Monotonic time in microseconds (not affected by wall-clock changes)
+diff --git a/src/utils/algorithms/KM_BinPacking.pas b/src/utils/algorithms/KM_BinPacking.pas
+index cf94cac..c51f204 100644
+--- a/src/utils/algorithms/KM_BinPacking.pas
++++ b/src/utils/algorithms/KM_BinPacking.pas
+@@ -31,6 +31,10 @@ type
+     fRect: TBinRect; //Our dimensions
+     fPad: Byte;
+     fNotFit: Cardinal; //Minimum size that does not fit
++    {$IFDEF VITA}
++    fMaxW, fMaxH: Word; //Upper bound of any free leaf in this subtree (prunes full branches)
++    procedure UpdateFree;
++    {$ENDIF}
+   public
+     constructor Create(const aRect: TBinRect; aPad: Byte; aImageID: Integer; aNotFit: Cardinal);
+     destructor Destroy; override;
+@@ -74,6 +78,42 @@ begin
+ end;
+ 
+ 
++{$IFDEF VITA}
++procedure SortBySizeDesc(var A: TIndexSizeArray; aLo, aHi: Integer);
++var
++  I, J, P: Integer;
++  T: TIndexItem;
++begin
++  while aLo < aHi do
++  begin
++    I := aLo;
++    J := aHi;
++    P := A[(aLo + aHi) shr 1].X + A[(aLo + aHi) shr 1].Y;
++    repeat
++      while A[I].X + A[I].Y > P do Inc(I);
++      while A[J].X + A[J].Y < P do Dec(J);
++      if I <= J then
++      begin
++        T := A[I]; A[I] := A[J]; A[J] := T;
++        Inc(I);
++        Dec(J);
++      end;
++    until I > J;
++    // Recurse into the smaller half to bound stack depth
++    if J - aLo < aHi - I then
++    begin
++      SortBySizeDesc(A, aLo, J);
++      aLo := I;
++    end else
++    begin
++      SortBySizeDesc(A, I, aHi);
++      aHi := J;
++    end;
++  end;
++end;
++{$ENDIF}
++
++
+ procedure BinPack(aItems: TIndexSizeArray; aMaxSize: Word; aPad: Byte; var aOut: TBinArray);
+ var
+   I, K: Integer;
+@@ -82,6 +122,11 @@ begin
+   Assert(MakePOT(aMaxSize) = aMaxSize);
+ 
+   //Sort Items by size to improve packing efficiency
++  {$IFDEF VITA}
++  // O(n log n) instead of O(n^2): Units has 9400 sprites
++  SortBySizeDesc(aItems, 0, High(aItems));
++  if False then
++  {$ENDIF}
+   for I := 0 to High(aItems) do
+     for K := I + 1 to High(aItems) do
+       if (aItems[K].X + aItems[K].Y) > (aItems[I].X + aItems[I].Y) then
+@@ -114,9 +159,22 @@ begin
+   fImageID := aImageID;
+   fPad := aPad;
+   fNotFit := aNotFit;
++  {$IFDEF VITA}
++  fMaxW := aRect.Width;
++  fMaxH := aRect.Height;
++  {$ENDIF}
+ end;
+ 
+ 
++{$IFDEF VITA}
++procedure TBin.UpdateFree;
++begin
++  fMaxW := Max(fChild1.fMaxW, fChild2.fMaxW);
++  fMaxH := Max(fChild1.fMaxH, fChild2.fMaxH);
++end;
++{$ENDIF}
++
++
+ destructor TBin.Destroy;
+ begin
+   if fChild1 <> nil then fChild1.Free;
+@@ -143,6 +201,11 @@ begin
+   //We can't possibly fit the Item (and our Childs can't either)
+   if (aItem.X + fPad*2 > fRect.Width) or (aItem.Y + fPad*2 > fRect.Height) or (fImageID <> 0) then
+     Exit(nil);
++  {$IFDEF VITA}
++  // Same answer as walking the subtree, without walking it
++  if (aItem.X + fPad*2 > fMaxW) or (aItem.Y + fPad*2 > fMaxH) then
++    Exit(nil);
++  {$ENDIF}
+ 
+   //If both childs are nil we can stop recursion and accept the Item
+   if (fChild1 = nil) and (fChild2 = nil) then
+@@ -151,6 +214,7 @@ begin
+     if (fRect.Width = aItem.X + fPad*2) and (fRect.Height = aItem.Y + fPad*2) then
+     begin
+       fImageID := aItem.ID;
++      {$IFDEF VITA}fMaxW := 0; fMaxH := 0;{$ENDIF}
+       Exit(Self);
+     end;
+ 
+@@ -169,6 +233,7 @@ begin
+ 
+     //Now let the Child1 handle the Item
+     Result := fChild1.Insert(aItem);
++    {$IFDEF VITA}UpdateFree;{$ENDIF}
+     Exit;
+   end;
+ 
+@@ -176,6 +241,7 @@ begin
+   Result := fChild1.Insert(aItem);
+   if Result = nil then
+     Result := fChild2.Insert(aItem);
++  {$IFDEF VITA}if Result <> nil then UpdateFree;{$ENDIF}
+ end;
+ 
+ 
 diff --git a/src/utils/io/KM_FileIO.pas b/src/utils/io/KM_FileIO.pas
 index 93eddc7..0368897 100644
 --- a/src/utils/io/KM_FileIO.pas
