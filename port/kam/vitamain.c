@@ -943,23 +943,28 @@ void vr_sleep_us(int us)
    changes, so the first input after an idle (15 fps) spell is not held back by the frame cap. */
 void vr_sleep_input_us(int us)
 {
+    /* Only a CHANGE wakes it: a held stick or a resting finger must not uncap the frame rate
+       (that burnt the battery at 40-50 fps in round 8). */
     SceCtrlData c0, c;
     SceTouchData t;
+    int f0 = 0, b0 = 0;
     if (us <= 0)
         return;
     sceCtrlPeekBufferPositive(0, &c0, 1);
+    if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) > 0) f0 = t.reportNum;
+    if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &t, 1) > 0) b0 = t.reportNum;
     while (us > 0) {
         int slice = us < 4000 ? us : 4000;
         sceKernelDelayThread(slice);
         us -= slice;
         if (sceCtrlPeekBufferPositive(0, &c, 1) > 0) {
-            if (c.buttons != c0.buttons || abs((int)c.lx - 128) > 40 || abs((int)c.ly - 128) > 40
-                || abs((int)c.rx - 128) > 40 || abs((int)c.ry - 128) > 40)
+            if (c.buttons != c0.buttons || abs((int)c.lx - c0.lx) > 40 || abs((int)c.ly - c0.ly) > 40
+                || abs((int)c.rx - c0.rx) > 40 || abs((int)c.ry - c0.ry) > 40)
                 return;
         }
-        if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) > 0 && t.reportNum > 0)
+        if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) > 0 && t.reportNum != f0)
             return;
-        if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &t, 1) > 0 && t.reportNum > 0)
+        if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &t, 1) > 0 && t.reportNum != b0)
             return;
     }
 }

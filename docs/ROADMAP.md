@@ -254,7 +254,16 @@ Full plan and the owner's feedback: [VITA_UX.md](VITA_UX.md).
       and slide out 1.5 s after the player is back on the map. Rear two-finger tap pins it.
 - [x] Rear pad: one-finger grab-pan (map follows the finger), two-finger pinch zoom, edge band ignored;
       in menus a slide scrolls lists.
-- [ ] Menu shell: big-button main menu with Continue, L/R tabs, 960x544 layouts
+- [x] Round 9 (owner after playing): side panel is a toggle, never auto-hides: Start tap = panel on / off,
+      Start hold = game menu; D-pad / Square open it; rear two-finger tap toggles. Rear grab-pan x3 and
+      squared pinch (small pad, short finger travel).
+- [x] Battery bug from the real-Vita log: 36-51 fps with fps=30 and 444 MHz 98 % of the time. The input-wake
+      sleep woke on a *held* stick / resting finger; now only a change wakes it. Watching the map without
+      input: 20 fps. Governor steps down when the slower clock keeps 72 % average / 100 % worst of the budget
+      of the frame rate in force.
+- [x] Main menu (Vita): Continue (newest single player save, one press) on top, Load Game one press away,
+      bigger buttons, map editor / replays / version + OpenGL label hidden.
+- [ ] Menu shell: L/R tabs, 960x544 layouts for the other pages
 - [ ] In-game: build wheel (hold L), context panel, top resource strip, cursor magnetism on units
 - [ ] Boot: atlas cache, sliced texture uploads, late campaign scan
 - [ ] Polish: transitions, PC wording audit, suspend / resume, LiveArea

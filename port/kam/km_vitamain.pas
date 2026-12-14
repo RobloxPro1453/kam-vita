@@ -130,6 +130,9 @@ var
 
   // ux0:data/kamremake/vita.cfg
   gFpsCap: Integer;     // frame rate limit (30 saves battery, 60 = smoothest)
+  gCap: Integer = 30;   // limit in force this frame (lower on idle screens)
+  gStartDown: Int64;    // Start: tap = side panel, hold = game menu
+  gStartHeld: Boolean;
 
   // D-pad / L / R auto-repeat in menus
   gRepeatBtn: LongWord;
@@ -414,7 +417,7 @@ begin
     gSlide := 0;
     gGame.GamePlayInterface.SetSidebarSlide(0);
   end;
-  gSidebarShowAt := vr_time_us;
+  gSidebarPinned := True;
 end;
 
 // aDX, aDY: direction (-1, 0, 1); (0, 0) = nearest to the last focus
@@ -639,7 +642,8 @@ const
   MOVE_MIN = 18;    // virtual px before a one-finger touch becomes a drag
   PINCH_MIN = 24;   // finger distance change before two fingers become a pinch
   TAP_US = 300000;
-  WHEEL_PX = 40;    // menus: finger travel per list scroll step
+  WHEEL_PX = 40;    // menus: finger travel per list scroll step (after REAR_PAN)
+  REAR_PAN = 3.0;   // map distance per finger distance
 var
   d, dx, dy: Single;
   pos: TKMPointF;
@@ -678,7 +682,7 @@ begin
     begin
       if Abs(d - gRearD0) > PINCH_MIN then gRear := rsPinch;
       if (gRear = rsPinch) and (vp <> nil) and (gRearDist > 1) then
-        vp.Zoom := vp.Zoom * d / gRearDist;
+        vp.Zoom := vp.Zoom * Power(d / gRearDist, 2); // small pad: amplified
       gRearDist := d;
     end;
     Exit;
@@ -705,8 +709,9 @@ begin
   end;
   if (gRear = rsPan) and (gPrev.BackTouches = 1) then
   begin
-    dx := aIn.BX - gPrev.BX;
-    dy := aIn.BY - gPrev.BY;
+    // The rear pad is small and fingers behind the Vita move little: one stroke goes far
+    dx := (aIn.BX - gPrev.BX) * REAR_PAN;
+    dy := (aIn.BY - gPrev.BY) * REAR_PAN;
     if vp <> nil then
     begin
       // The map follows the finger, like sliding the parchment from behind
@@ -809,31 +814,17 @@ end;
 procedure UpdateSidebar(const aIn: TVrInput; aDt: Single);
 const
   SIDEBAR_W = 224;
-  SHOW_US = 1500000;
 var
   gp: TKMGamePlayInterface;
-  sel: Pointer;
-  now: Int64;
   want: Boolean;
   target, old: Integer;
 begin
   if not gInGame or (gGame = nil) or (gGame.GamePlayInterface = nil)
   or (gGameApp.ActiveInterface <> gGame.GamePlayInterface) then Exit;
   gp := gGame.GamePlayInterface;
-  now := vr_time_us;
-  sel := nil;
-  if gMySpectator <> nil then
-    sel := Pointer(gMySpectator.Selected);
-  if sel <> gLastSel then
-  begin
-    gLastSel := sel;
-    if sel <> nil then gSidebarShowAt := now;
-  end;
-  if (aIn.Touches > 0) and (aIn.X0 < SIDEBAR_W - gSlide + 32) then
-    gSidebarShowAt := now;
-  if (gMode = imStick) and (gSlide < 1) and (gCursorX < SIDEBAR_W) then
-    gSidebarShowAt := now;
-  want := gSidebarPinned or (gMode = imFocus) or (now - gSidebarShowAt < SHOW_US);
+  // Owner's call (round 9): the panel is a toggle, it never hides by itself.
+  // Start (tap) or a rear two-finger tap opens / closes it; D-pad and Square open it.
+  want := gSidebarPinned;
   target := IfThen(want, 0, SIDEBAR_W);
   old := Round(gSlide);
   if gSlide < target then
@@ -921,7 +912,27 @@ begin
   else
   if gResKeys <> nil then
   begin
-    if Pressed(aIn, BTN_START) then PressKey(gResKeys[kfMenuMenu]);
+    // Start: tap = side panel on / off, hold half a second = game menu
+    if Pressed(aIn, BTN_START) then
+    begin
+      gStartDown := vr_time_us;
+      gStartHeld := False;
+    end;
+    if (aIn.Buttons and BTN_START <> 0) and not gStartHeld and (vr_time_us - gStartDown > 500000) then
+    begin
+      gStartHeld := True;
+      ShowSidebarNow;
+      PressKey(gResKeys[kfMenuMenu]);
+    end;
+    if (aIn.Buttons and BTN_START = 0) and (gPrev.Buttons and BTN_START <> 0) and not gStartHeld then
+    begin
+      gSidebarPinned := not gSidebarPinned;
+      if not gSidebarPinned and (gMode = imFocus) then
+      begin
+        gMode := imStick;
+        SendMouse(TOUCH_MOVE, MOUSE_LEFT, gCursorX, gCursorY);
+      end;
+    end;
     if Pressed(aIn, BTN_SQUARE) then
     begin
       // Build menu, focus on its first button (the road)
@@ -1163,7 +1174,7 @@ begin
       Add('o', Tr('Cancel', #$130'ptal'));
       Add('s', Tr('Build', #$130'n'#$15F'a'));
       Add('t', Tr('Alert', 'Uyar'#$131));
-      Add('S', Tr('Menu', 'Men'#$FC));
+      Add('S', Tr('Panel', 'Panel'));
     end;
   end;
   // Measure, then draw right-aligned
@@ -1213,7 +1224,7 @@ var
   budget, avg: Single;
 begin
   if not gAutoPower then Exit;
-  budget := 1000000 / gFpsCap;
+  budget := 1000000 / gCap; // the frame rate in force (lower when idle)
   // Loading (engine callback or a very long frame): full speed for the next 3 s
   if (vr_clock_take_boost <> 0) or (aBusy > 3 * budget) then
   begin
@@ -1238,8 +1249,8 @@ begin
   if gGovN < gFpsCap then Exit; // judge once per second
   avg := gGovSum / gGovN;
   // Down only if the slower clock still leaves plenty of room, two seconds in a row
-  if (gClockLevel > 0) and (avg * SLOWER[gClockLevel] < 0.6 * budget)
-  and (gGovMax * SLOWER[gClockLevel] < 0.9 * budget) then
+  if (gClockLevel > 0) and (avg * SLOWER[gClockLevel] < 0.72 * budget)
+  and (gGovMax * SLOWER[gClockLevel] < 1.0 * budget) then
     Inc(gGovCalm)
   else
     gGovCalm := 0;
@@ -1284,10 +1295,10 @@ begin
     gCursorX := w / 2;
     gCursorY := h / 2;
     gHintUntil := vr_time_us + 12000000;
-    // Show the side panel for a moment so the player knows it is there, then slide it out
-    gSlide := 0;
+    // A map starts with the full-screen view; Start brings the side panel
+    gSlide := 224;
     gSlideDirty := True;
-    gSidebarShowAt := vr_time_us + 1500000;
+    gSidebarPinned := False;
   end
   else
     gMode := imFocus;
@@ -1420,7 +1431,13 @@ begin
     cap := gFpsCap;
     if (idle > 2 * gFpsCap) and (not gInGame or ((gGame <> nil) and gGame.IsPaused))
     and (gRes <> nil) and gRes.Sprites.GameResLoadCompleted then // menus also finish loading sprites
-      cap := Min(cap, 15);
+      cap := Min(cap, 15)
+    else
+    // Watching the map without touching anything: 20 fps is plenty for KaM's animations
+    // (the original ran slower), and it is a third less work for the CPU and GPU
+    if gInGame and (idle > 2 * gFpsCap) then
+      cap := Min(cap, 20);
+    gCap := cap;
     // The sleep ends early on any input, so the first press after an idle spell is answered at once
     if cap < 60 then
       vr_sleep_input_us(1000000 div cap - (vr_time_us - t0) - 1000);

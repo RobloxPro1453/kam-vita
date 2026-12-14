@@ -65,13 +65,13 @@ You need a hacked Vita or PS TV (HENkaku / h-encore / Ensō), VitaShell, and **y
 | <img src="docs/img/buttons/square.svg" height="24" alt="Square"> | Build menu |
 | <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> | Walk through the side panel buttons (<img src="docs/img/buttons/cross.svg" height="16" alt="Cross"> presses) |
 | <img src="docs/img/buttons/triangle.svg" height="24" alt="Triangle"> | Go to the last alert |
-| <img src="docs/img/buttons/start.svg" height="24" alt="Start"> | Game menu |
+| <img src="docs/img/buttons/start.svg" height="24" alt="Start"> | Tap: side panel on / off. Hold: game menu |
 | <img src="docs/img/buttons/select.svg" height="24" alt="Select"> | Pause |
 | <img src="docs/img/buttons/touch.svg" height="24" alt="Touch screen"> | Tap = click, long press or two-finger tap = order, drag = scroll, pinch = zoom |
-| <img src="docs/img/buttons/rear.svg" height="24" alt="Rear touch pad"> | Slide one finger = drag the map, pinch = zoom, two-finger tap = keep the side panel open |
+| <img src="docs/img/buttons/rear.svg" height="24" alt="Rear touch pad"> | Slide one finger = drag the map, pinch = zoom, two-finger tap = side panel on / off |
 
-The map fills the screen. The side panel slides in when you use it (D-pad, Square, selecting something,
-touching the left edge) and slides away when you go back to the map. Touch, the stick cursor and the
+The map fills the screen. The side panel slides in and out with Start (D-pad and Square open it too).
+The main menu starts with **Continue**: your newest save in one press. Touch, the stick cursor and the
 D-pad each keep their own place: a tap does not move the stick cursor. While an order is held the map
 stays still and the cursor stays on the target; on release it returns there.
 

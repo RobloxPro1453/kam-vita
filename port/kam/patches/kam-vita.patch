@@ -645,6 +645,20 @@ index 133af89..4934a14 100644
    Result := TOOLBAR_WIDTH;
  end;
  
+diff --git a/src/gui/KM_InterfaceMainMenu.pas b/src/gui/KM_InterfaceMainMenu.pas
+index b20a2b4..e835974 100644
+--- a/src/gui/KM_InterfaceMainMenu.pas
++++ b/src/gui/KM_InterfaceMainMenu.pas
+@@ -154,6 +154,9 @@ begin
+ 
+   //Show version info on every page
+   Label_Version := TKMLabel.Create(Panel_Main, 8, 8, 0, 0, '', fntAntiqua, taLeft);
++  {$IFDEF VITA}
++  Label_Version.Hide; // PC build / OpenGL info, not for a console title screen
++  {$ENDIF}
+ 
+   if OVERLAY_RESOLUTIONS then
+   begin
 diff --git a/src/gui/pages_common/KM_GUICommonOptions.pas b/src/gui/pages_common/KM_GUICommonOptions.pas
 index 8bf8f90..33503ff 100644
 --- a/src/gui/pages_common/KM_GUICommonOptions.pas
@@ -694,6 +708,144 @@ index 8bf8f90..33503ff 100644
 +    {$ENDIF}
  end;
  
+ 
+diff --git a/src/gui/pages_menu/KM_GUIMenuMain.pas b/src/gui/pages_menu/KM_GUIMenuMain.pas
+index 6a6150f..bb114ed 100644
+--- a/src/gui/pages_menu/KM_GUIMenuMain.pas
++++ b/src/gui/pages_menu/KM_GUIMenuMain.pas
+@@ -12,6 +12,11 @@ type
+   private
+     fOnPageChange: TKMMenuChangeEventText;
+     procedure ButtonClick(Sender: TObject);
++    {$IFDEF VITA}
++    function VitaText(const aEn, aTr: UnicodeString): UnicodeString;
++    procedure VitaLayout(aButton: TKMButton; aRow: Integer);
++    function LatestSave: UnicodeString;
++    {$ENDIF}
+   protected
+     Panel_MainMenu: TKMPanel;
+     Panel_MMButtons: TKMPanel;
+@@ -22,6 +27,11 @@ type
+     Button_MM_Options: TKMButton;
+     Button_MM_Credits: TKMButton;
+     Button_MM_Quit: TKMButton;
++    {$IFDEF VITA}
++    Button_MM_Continue: TKMButton;
++    Button_MM_Load: TKMButton;
++    fContinueSave: UnicodeString;
++    {$ENDIF}
+   public
+     constructor Create(aParent: TKMPanel; aOnPageChange: TKMMenuChangeEventText);
+     procedure Show;
+@@ -33,7 +43,7 @@ uses
+   KM_Main,
+   KM_GameApp,
+   KM_ResTexts, KM_ResFonts, KM_ResTypes,
+-  KM_RenderUI;
++  KM_RenderUI, KM_Defaults, KM_Saves, KM_GameSettings;
+ 
+ 
+ { TKMMenuMain }
+@@ -78,7 +88,77 @@ begin
+       Button_MM_Options.OnClick      := ButtonClick;
+       Button_MM_Credits.OnClick      := ButtonClick;
+       Button_MM_Quit.OnClick         := ButtonClick;
++
++  {$IFDEF VITA}
++  // Console layout: Continue (latest save, one press) on top, bigger buttons, no PC-only tools
++  // (map editor and replays need a mouse and a keyboard). Load is one press from here.
++  Button_MM_Continue := TKMButton.Create(Panel_MMButtons, 0, 0, 350, 30, VitaText('Continue', 'Devam et'), bsMenu);
++  Button_MM_Load := TKMButton.Create(Panel_MMButtons, 0, 0, 350, 30, gResTexts[TX_MENU_LOAD_GAME], bsMenu);
++  Button_MM_Continue.OnClick := ButtonClick;
++  Button_MM_Load.OnClick := ButtonClick;
++  Button_MM_MultiPlayer.Hide;
++  Button_MM_MapEd.Hide;
++  Button_MM_Replays.Hide;
++  Panel_MMButtons.Left := 307;
++  Panel_MMButtons.Top := 322;
++  Panel_MMButtons.Width := 410;
++  Panel_MMButtons.Height := 420;
++  VitaLayout(Button_MM_Continue, 0);
++  VitaLayout(Button_MM_SinglePlayer, 1);
++  VitaLayout(Button_MM_Load, 2);
++  VitaLayout(Button_MM_Options, 3);
++  VitaLayout(Button_MM_Credits, 4);
++  VitaLayout(Button_MM_Quit, 5);
++  Button_MM_Quit.Top := Button_MM_Quit.Top + 14;
++  {$ENDIF}
++end;
++
++
++{$IFDEF VITA}
++function TKMMenuMain.VitaText(const aEn, aTr: UnicodeString): UnicodeString;
++begin
++  Result := aEn;
++  // gGameApp is still being created when the menu is built: use the settings global
++  if (gGameSettings <> nil) and (gGameSettings.Locale = 'tur') then
++    Result := aTr;
++end;
++
++
++procedure TKMMenuMain.VitaLayout(aButton: TKMButton; aRow: Integer);
++begin
++  aButton.Left := 0;
++  aButton.Width := 410;
++  aButton.Top := aRow * 54;
++  aButton.Height := 44;
++end;
++
++
++// Newest single player save (autosaves included), '' if none
++function TKMMenuMain.LatestSave: UnicodeString;
++var
++  sr: TSearchRec;
++  age, best: LongInt;
++  name: UnicodeString;
++begin
++  Result := '';
++  best := 0;
++  if FindFirst(ExeDir + SAVES_FOLDER_NAME + PathDelim + '*', faDirectory, sr) = 0 then
++  try
++    repeat
++      name := UnicodeString(sr.Name);
++      if (name = '.') or (name = '..') or SameText(name, 'basesave') then Continue;
++      age := FileAge(TKMSavesCollection.FullPath(name, EXT_SAVE_MAIN, False));
++      if (age <> -1) and (age > best) then
++      begin
++        best := age;
++        Result := name;
++      end;
++    until FindNext(sr) <> 0;
++  finally
++    FindClose(sr);
++  end;
+ end;
++{$ENDIF}
+ 
+ 
+ procedure TKMMenuMain.ButtonClick(Sender: TObject);
+@@ -116,11 +196,22 @@ begin
+ 
+   if Sender = Button_MM_Quit then
+     gMain.Stop(Self);
++
++  {$IFDEF VITA}
++  if (Sender = Button_MM_Continue) and (fContinueSave <> '') then
++    gGameApp.NewGameSingleSave(fContinueSave);
++  if Sender = Button_MM_Load then
++    fOnPageChange(gpLoad);
++  {$ENDIF}
+ end;
+ 
+ 
+ procedure TKMMenuMain.Show;
+ begin
++  {$IFDEF VITA}
++  fContinueSave := LatestSave;
++  Button_MM_Continue.Enabled := fContinueSave <> '';
++  {$ENDIF}
+   Panel_MainMenu.Show;
+ end;
  
 diff --git a/src/hands/KM_HandLogistics.pas b/src/hands/KM_HandLogistics.pas
 index 3742777..df7f843 100644
