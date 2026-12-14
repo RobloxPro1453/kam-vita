@@ -76,11 +76,12 @@ objs=("$units"/*.o)
 for o in "$rtl"/rtl/*.o; do [ "$(basename "$o")" != allwinner_a20.o ] && objs+=("$o"); done
 for o in "$rtl"/rtl-extra/*.o; do [ -f "$o" ] && objs+=("$o"); done
 
-for c in "$rt/vitahost.c" "$here/vitamain.c" "$here/bass_vita.c"; do
-  arm-vita-eabi-gcc -c -O2 -Wall -Wno-unused-function -I"$root/ref/minimp3" -o "$out/$(basename "${c%.c}").o" "$c"
+for c in "$rt/vitahost.c" "$here/vitamain.c" "$here/bass_vita.c" "$here/gl_thunks.S"; do
+  b=$(basename "$c")
+  arm-vita-eabi-gcc -c -O2 -Wall -Wno-unused-function -I"$root/ref/minimp3" -o "$out/${b%.*}.o" "$c"
 done
 arm-vita-eabi-gcc -Wl,-q -Wl,--gc-sections -Wl,--defsym=__sce_headroom=0x10000 -o "$out/kamvita.elf" \
-  "$out/vitahost.o" "$out/vitamain.o" "$out/bass_vita.o" "${objs[@]}" \
+  "$out/vitahost.o" "$out/vitamain.o" "$out/bass_vita.o" "$out/gl_thunks.o" "${objs[@]}" \
   -lopenal -lvorbisfile -lvorbis -logg \
   -lvitaGL -lvitashark -lSceShaccCgExt -lmathneon -ltaihen_stub -lSceShaccCg_stub -lSceKernelDmacMgr_stub \
   -lSceGxm_stub -lSceDisplay_stub -lSceSysmodule_stub -lSceCommonDialog_stub -lSceAppMgr_stub -lSceTouch_stub \

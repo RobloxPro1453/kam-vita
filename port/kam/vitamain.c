@@ -7,6 +7,8 @@
  * asks vr_gl_lookup() below.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later */
+#include <stdio.h>
+#include <math.h>
 #include <AL/al.h>
 #include <AL/alc.h>
 #include <psp2/ctrl.h>
@@ -103,13 +105,450 @@ void vr_deflate_free(void *s)
     free(s);
 }
 
+/* ---- Immediate-mode batcher ----
+ * KaM draws every sprite and UI element as its own glBegin(GL_QUADS)..glEnd. In vitaGL each
+ * glEnd is a full draw call (shader pick, uniforms, GXM draw), thousands per frame. Here
+ * independent primitives (quads, triangles, lines, points) are recorded instead, and drawn as
+ * one glBegin..glEnd when anything else touches GL state. Every other GL entry point reaches
+ * vitaGL through a thunk (gl_thunks.S) that flushes first, so draw order and state are exactly
+ * as the engine issued them. Strips, fans and loops pass straight through. */
+typedef struct { float x, y, z, s, t, r, g, b, a, s1, t1, nx, ny, nz; } bvert;
+#define BATCH_MAX 16384
+static bvert g_bv[BATCH_MAX];
+int vr_batch_n;                       /* pending vertices (read by the thunks) */
+static GLenum g_bmode;                /* primitive of the pending vertices */
+static int g_bmulti, g_bnormal;       /* pending vertices use texcoord set 1 / normals */
+static GLenum g_bmulti_unit;
+static int g_in_begin;                /* 0 = outside, 1 = recording, 2 = pass-through */
+static int g_prim_start;              /* first vertex of the open glBegin */
+static float g_cs = 0, g_ct = 0, g_cr = 1, g_cg = 1, g_cb = 1, g_ca = 1;
+static float g_cs1 = 0, g_ct1 = 0, g_cnx = 0, g_cny = 0, g_cnz = 1;
+static int g_mv_ident;               /* defined with the shadow modelview below */
+static GLenum g_matmode;
+static unsigned g_draws, g_draws_saved; /* glEnd draw calls issued / avoided (stats) */
+
+void *vr_thunk_target[1024];
+extern void *vr_thunk_entry[];
+extern int vr_thunk_count;
+static int g_thunks_used;
+
+void vr_batch_flush(void)
+{
+    if (!vr_batch_n)
+        return;
+    int n = vr_batch_n;
+    vr_batch_n = 0; /* before any GL call: the GL calls below are direct, not thunked */
+    /* Vertices are in eye space: draw them with an identity modelview */
+    int ident = g_mv_ident;
+    if (!ident) {
+        if (g_matmode != GL_MODELVIEW)
+            glMatrixMode(GL_MODELVIEW);
+        glPushMatrix();
+        glLoadIdentity();
+    }
+    glBegin(g_bmode);
+    for (int i = 0; i < n; i++) {
+        const bvert *v = &g_bv[i];
+        glColor4f(v->r, v->g, v->b, v->a);
+        glTexCoord2f(v->s, v->t);
+        if (g_bmulti)
+            glMultiTexCoord2f(g_bmulti_unit, v->s1, v->t1);
+        if (g_bnormal)
+            glNormal3f(v->nx, v->ny, v->nz);
+        glVertex3f(v->x, v->y, v->z);
+    }
+    glEnd();
+    if (!ident) {
+        glPopMatrix();
+        if (g_matmode != GL_MODELVIEW)
+            glMatrixMode(g_matmode);
+    }
+    g_draws++;
+    g_bmulti = g_bnormal = 0;
+    /* Current attributes as the engine left them (later array draws may use them) */
+    glColor4f(g_cr, g_cg, g_cb, g_ca);
+    glTexCoord2f(g_cs, g_ct);
+}
+
+/* Batch ends caused by our own wrappers (name -> count) */
+static const char *g_wr_name[32];
+static unsigned g_wr_count[32];
+static void bflush(const char *why)
+{
+    if (!vr_batch_n)
+        return;
+    for (int i = 0; i < 32; i++)
+        if (g_wr_name[i] == why || !g_wr_name[i]) {
+            g_wr_name[i] = why;
+            g_wr_count[i]++;
+            break;
+        }
+    vr_batch_flush();
+}
+
+/* Why batches end: per thunk slot, for the log (vr_batch_report) */
+static const char *g_thunk_name[1024];
+static unsigned g_flush_by[1024];
+
+void vr_batch_flush_thunk(void **slot)
+{
+    int i = slot - vr_thunk_target;
+    if (vr_batch_n && i >= 0 && i < 1024)
+        g_flush_by[i]++;
+    vr_batch_flush();
+}
+
+void vr_batch_report(void)
+{
+    char line[256];
+    int len = 0;
+    for (int k = 0; k < 5; k++) {
+        int best = -1;
+        for (int i = 0; i < g_thunks_used; i++)
+            if (g_flush_by[i] && (best < 0 || g_flush_by[i] > g_flush_by[best]))
+                best = i;
+        if (best < 0)
+            break;
+        len += snprintf(line + len, sizeof(line) - len, " %s=%u", g_thunk_name[best], g_flush_by[best]);
+        g_flush_by[best] = 0;
+    }
+    memset(g_flush_by, 0, sizeof(g_flush_by));
+    for (int i = 0; i < 32 && g_wr_name[i]; i++)
+        if (g_wr_count[i] && len < 200) {
+            len += snprintf(line + len, sizeof(line) - len, " %s=%u", g_wr_name[i], g_wr_count[i]);
+            g_wr_count[i] = 0;
+        }
+    if (len)
+        sceClibPrintf("[gl] batch breaks:%s\n", line);
+}
+
+/* Shadow modelview: recorded vertices are stored in eye space, so the UI's per-element
+ * glPushMatrix / glTranslatef / glPopMatrix no longer end a batch. Flush draws them with an
+ * identity modelview. Projection changes still flush. */
+typedef struct { float m[16]; } mat4;
+#define MV_DEPTH 32
+static mat4 g_mv[MV_DEPTH];
+static int g_mv_top;
+static int g_mv_ident = 1;          /* g_mv[g_mv_top] is identity */
+static GLenum g_matmode = GL_MODELVIEW;
+
+static void mat_identity(mat4 *a)
+{
+    memset(a, 0, sizeof(*a));
+    a->m[0] = a->m[5] = a->m[10] = a->m[15] = 1;
+}
+
+/* a = a * b (column major, like GL) */
+static void mat_mul(mat4 *a, const float *b)
+{
+    mat4 r;
+    for (int c = 0; c < 4; c++)
+        for (int rr = 0; rr < 4; rr++)
+            r.m[c * 4 + rr] = a->m[0 * 4 + rr] * b[c * 4 + 0] + a->m[1 * 4 + rr] * b[c * 4 + 1] +
+                              a->m[2 * 4 + rr] * b[c * 4 + 2] + a->m[3 * 4 + rr] * b[c * 4 + 3];
+    *a = r;
+}
+
+static void mv_changed(void)
+{
+    const float *m = g_mv[g_mv_top].m;
+    g_mv_ident = m[0] == 1 && m[1] == 0 && m[2] == 0 && m[3] == 0 && m[4] == 0 && m[5] == 1 && m[6] == 0 &&
+                 m[7] == 0 && m[8] == 0 && m[9] == 0 && m[10] == 1 && m[11] == 0 && m[12] == 0 &&
+                 m[13] == 0 && m[14] == 0 && m[15] == 1;
+}
+
+static int batchable(GLenum mode)
+{
+    return mode == GL_QUADS || mode == GL_TRIANGLES || mode == GL_LINES || mode == GL_POINTS;
+}
+
+static void b_vertex(float x, float y, float z)
+{
+    if (g_in_begin == 2) {
+        glVertex3f(x, y, z);
+        return;
+    }
+    if (vr_batch_n >= BATCH_MAX) {
+        /* Buffer full in the middle of a primitive: draw the finished ones, keep the open one */
+        int keep = vr_batch_n - g_prim_start;
+        bvert tmp[4];
+        if (keep > 4) keep = 4;
+        memcpy(tmp, &g_bv[vr_batch_n - keep], keep * sizeof(bvert));
+        vr_batch_n -= keep;
+        bflush("vertex");
+        memcpy(g_bv, tmp, keep * sizeof(bvert));
+        vr_batch_n = keep;
+        g_prim_start = 0;
+    }
+    bvert *v = &g_bv[vr_batch_n++];
+    if (g_mv_ident) {
+        v->x = x; v->y = y; v->z = z;
+    } else {
+        const float *m = g_mv[g_mv_top].m;
+        v->x = m[0] * x + m[4] * y + m[8] * z + m[12];
+        v->y = m[1] * x + m[5] * y + m[9] * z + m[13];
+        v->z = m[2] * x + m[6] * y + m[10] * z + m[14];
+    }
+    v->s = g_cs; v->t = g_ct;
+    v->r = g_cr; v->g = g_cg; v->b = g_cb; v->a = g_ca;
+    v->s1 = g_cs1; v->t1 = g_ct1;
+    v->nx = g_cnx; v->ny = g_cny; v->nz = g_cnz;
+}
+
+static void b_glBegin(GLenum mode)
+{
+    if (batchable(mode)) {
+        if (vr_batch_n && mode != g_bmode)
+            bflush("glBegin");
+        g_bmode = mode;
+        g_in_begin = 1;
+        g_prim_start = vr_batch_n;
+    } else {
+        bflush("glBegin");
+        g_in_begin = 2;
+        glBegin(mode);
+    }
+}
+
+static void b_glEnd(void)
+{
+    if (g_in_begin == 2)
+        glEnd();
+    else if (g_in_begin == 1 && vr_batch_n > g_prim_start)
+        g_draws_saved++;
+    g_in_begin = 0;
+    if (vr_batch_n > BATCH_MAX - 64)
+        bflush("glEnd");
+}
+
+static void set_color(float r, float g, float b, float a)
+{
+    g_cr = r; g_cg = g; g_cb = b; g_ca = a;
+    if (g_in_begin == 0)
+        glColor4f(r, g, b, a); /* current color for non-batched (array / VBO) draws */
+    else if (g_in_begin == 2)
+        glColor4f(r, g, b, a);
+}
+
+static void b_glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a) { set_color(r, g, b, a); }
+static void b_glColor3f(GLfloat r, GLfloat g, GLfloat b) { set_color(r, g, b, 1); }
+static void b_glColor4ub(GLubyte r, GLubyte g, GLubyte b, GLubyte a)
+{
+    set_color(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
+}
+static void b_glColor3ub(GLubyte r, GLubyte g, GLubyte b) { set_color(r / 255.0f, g / 255.0f, b / 255.0f, 1); }
+static void b_glColor4ubv(const GLubyte *c) { set_color(c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, c[3] / 255.0f); }
+static void b_glColor4fv(const GLfloat *c) { set_color(c[0], c[1], c[2], c[3]); }
+static void b_glColor3fv(const GLfloat *c) { set_color(c[0], c[1], c[2], 1); }
+
+static void set_tex(float s, float t)
+{
+    g_cs = s; g_ct = t;
+    if (g_in_begin != 1)
+        glTexCoord2f(s, t);
+}
+static void b_glTexCoord2f(GLfloat s, GLfloat t) { set_tex(s, t); }
+static void b_glTexCoord2fv(const GLfloat *v) { set_tex(v[0], v[1]); }
+static void b_glTexCoord1f(GLfloat s) { set_tex(s, 0); }
+
+static void b_glMultiTexCoord2f(GLenum unit, GLfloat s, GLfloat t)
+{
+    if (unit == GL_TEXTURE0) {
+        set_tex(s, t);
+        return;
+    }
+    if (g_in_begin == 1) {
+        g_bmulti = 1; /* one extra texcoord unit per batch (KaM only uses GL_TEXTURE1) */
+        g_bmulti_unit = unit;
+    } else
+        glMultiTexCoord2f(unit, s, t);
+    g_cs1 = s; g_ct1 = t;
+}
+
+static void b_glNormal3fv(const GLfloat *n)
+{
+    g_cnx = n[0]; g_cny = n[1]; g_cnz = n[2];
+    if (g_in_begin == 1)
+        g_bnormal = 1;
+    else
+        glNormal3f(n[0], n[1], n[2]);
+}
+
+static void b_glVertex2f(GLfloat x, GLfloat y) { b_vertex(x, y, 0); }
+static void b_glVertex2d(GLdouble x, GLdouble y) { b_vertex((float)x, (float)y, 0); }
+static void b_glVertex2i(GLint x, GLint y) { b_vertex((float)x, (float)y, 0); }
+static void b_glVertex3f(GLfloat x, GLfloat y, GLfloat z) { b_vertex(x, y, z); }
+static void b_glVertex3fv(const GLfloat *v) { b_vertex(v[0], v[1], v[2]); }
+static void b_glVertex2fv(const GLfloat *v) { b_vertex(v[0], v[1], 0); }
+
+static void b_glMatrixMode(GLenum mode)
+{
+    g_matmode = mode;
+    glMatrixMode(mode);
+}
+
+/* Modelview ops only update the shadow (and vitaGL, for non-batched draws); other matrix
+ * stacks affect recorded vertices, so they end the batch. */
+#define MV_OP(body) \
+    if (g_matmode != GL_MODELVIEW) { bflush("matrix"); body; return; }
+static void b_glPushMatrix(void)
+{
+    MV_OP(glPushMatrix())
+    if (g_mv_top < MV_DEPTH - 1) {
+        g_mv[g_mv_top + 1] = g_mv[g_mv_top];
+        g_mv_top++;
+    }
+    glPushMatrix();
+}
+static void b_glPopMatrix(void)
+{
+    MV_OP(glPopMatrix())
+    if (g_mv_top > 0)
+        g_mv_top--;
+    mv_changed();
+    glPopMatrix();
+}
+static void b_glLoadIdentity(void)
+{
+    MV_OP(glLoadIdentity())
+    mat_identity(&g_mv[g_mv_top]);
+    g_mv_ident = 1;
+    glLoadIdentity();
+}
+static void b_glTranslatef(GLfloat x, GLfloat y, GLfloat z)
+{
+    MV_OP(glTranslatef(x, y, z))
+    float *m = g_mv[g_mv_top].m;
+    m[12] += m[0] * x + m[4] * y + m[8] * z;
+    m[13] += m[1] * x + m[5] * y + m[9] * z;
+    m[14] += m[2] * x + m[6] * y + m[10] * z;
+    m[15] += m[3] * x + m[7] * y + m[11] * z;
+    mv_changed();
+    glTranslatef(x, y, z);
+}
+static void b_glTranslated(GLdouble x, GLdouble y, GLdouble z) { b_glTranslatef((float)x, (float)y, (float)z); }
+static void b_glScalef(GLfloat x, GLfloat y, GLfloat z)
+{
+    MV_OP(glScalef(x, y, z))
+    float *m = g_mv[g_mv_top].m;
+    for (int i = 0; i < 4; i++) {
+        m[i] *= x;
+        m[4 + i] *= y;
+        m[8 + i] *= z;
+    }
+    mv_changed();
+    glScalef(x, y, z);
+}
+static void b_glScaled(GLdouble x, GLdouble y, GLdouble z) { b_glScalef((float)x, (float)y, (float)z); }
+static void b_glRotatef(GLfloat a, GLfloat x, GLfloat y, GLfloat z)
+{
+    MV_OP(glRotatef(a, x, y, z))
+    float l = sqrtf(x * x + y * y + z * z);
+    if (l > 0) { x /= l; y /= l; z /= l; }
+    float c = cosf(a * 3.14159265f / 180), sn = sinf(a * 3.14159265f / 180), t = 1 - c;
+    float r[16] = {x * x * t + c,     y * x * t + z * sn, x * z * t - y * sn, 0,
+                   x * y * t - z * sn, y * y * t + c,     y * z * t + x * sn, 0,
+                   x * z * t + y * sn, y * z * t - x * sn, z * z * t + c,     0,
+                   0, 0, 0, 1};
+    mat_mul(&g_mv[g_mv_top], r);
+    mv_changed();
+    glRotatef(a, x, y, z);
+}
+static void b_glRotated(GLdouble a, GLdouble x, GLdouble y, GLdouble z) { b_glRotatef((float)a, (float)x, (float)y, (float)z); }
+static void b_glMultMatrixf(const GLfloat *b)
+{
+    MV_OP(glMultMatrixf(b))
+    mat_mul(&g_mv[g_mv_top], b);
+    mv_changed();
+    glMultMatrixf(b);
+}
+static void b_glLoadMatrixf(const GLfloat *b)
+{
+    MV_OP(glLoadMatrixf(b))
+    memcpy(g_mv[g_mv_top].m, b, sizeof(float) * 16);
+    mv_changed();
+    glLoadMatrixf(b);
+}
+
+/* Redundant state calls (the UI sets them for every element) */
+static GLenum g_bf_src = (GLenum)-1, g_bf_dst = (GLenum)-1;
+static void b_glBlendFunc(GLenum src, GLenum dst)
+{
+    if (src == g_bf_src && dst == g_bf_dst)
+        return;
+    bflush("glBlendFunc");
+    g_bf_src = src; g_bf_dst = dst;
+    glBlendFunc(src, dst);
+}
+static GLfloat g_line_w = -1, g_point_s = -1;
+static void b_glLineWidth(GLfloat w)
+{
+    if (w == g_line_w)
+        return;
+    bflush("glLineWidth");
+    g_line_w = w;
+    glLineWidth(w);
+}
+static void b_glPointSize(GLfloat w)
+{
+    if (w == g_point_s)
+        return;
+    bflush("glPointSize");
+    g_point_s = w;
+    glPointSize(w);
+}
+static GLenum g_af_func = (GLenum)-1;
+static GLfloat g_af_ref = -1;
+static void b_glAlphaFunc(GLenum func, GLfloat ref)
+{
+    if (func == g_af_func && ref == g_af_ref)
+        return;
+    bflush("glAlphaFunc");
+    g_af_func = func; g_af_ref = ref;
+    glAlphaFunc(func, ref);
+}
+
+/* glPopAttrib restores blend / line / point / alpha state behind the caches */
+static void state_cache_reset(void)
+{
+    g_bf_src = g_bf_dst = (GLenum)-1;
+    g_line_w = g_point_s = -1;
+    g_af_func = (GLenum)-1;
+}
+static void b_glPopAttrib(void)
+{
+    bflush("glPopAttrib");
+    glPopAttrib();
+    state_cache_reset();
+}
+
+/* Profiling slots (us), filled by the engine: 0 = game ticks, 1 = render */
+static long long g_prof[4];
+void vr_prof_add(int slot, long long us) { if (slot >= 0 && slot < 4) g_prof[slot] += us; }
+long long vr_prof_take(int slot)
+{
+    long long v = g_prof[slot];
+    g_prof[slot] = 0;
+    return v;
+}
+
+/* Draw calls per frame (glEnd draws issued / glEnd calls merged away), reset on read */
+void vr_batch_stats(unsigned *draws, unsigned *saved)
+{
+    *draws = g_draws;
+    *saved = g_draws_saved;
+    g_draws = g_draws_saved = 0;
+}
+
 static void w_glViewport(GLint x, GLint y, GLsizei w, GLsizei h)
 {
+    bflush("glViewport");
     glViewport((GLint)(x * g_sx), (GLint)(y * g_sy), (GLsizei)(w * g_sx + 0.5f), (GLsizei)(h * g_sy + 0.5f));
 }
 
 static void w_glScissor(GLint x, GLint y, GLsizei w, GLsizei h)
 {
+    bflush("glScissor");
     glScissor((GLint)(x * g_sx), (GLint)(y * g_sy), (GLsizei)(w * g_sx + 0.5f), (GLsizei)(h * g_sy + 0.5f));
 }
 
@@ -122,16 +561,108 @@ static int g_unit;
 static GLboolean g_tex_wanted[MAX_UNITS];
 static GLuint g_tex_bound[MAX_UNITS];
 
+static int g_tex_hw[MAX_UNITS] = {-1, -1, -1, -1}; /* GL_TEXTURE_2D as last sent to vitaGL */
+
+static int tex_effective(void)
+{
+    return g_tex_wanted[g_unit] && g_tex_bound[g_unit];
+}
+
 static void tex_apply(void)
 {
-    if (g_tex_wanted[g_unit] && g_tex_bound[g_unit])
+    int on = tex_effective();
+    if (g_unit < MAX_UNITS) {
+        if (g_tex_hw[g_unit] == on)
+            return;
+        g_tex_hw[g_unit] = on;
+    }
+    if (on)
         glEnable(GL_TEXTURE_2D);
     else
         glDisable(GL_TEXTURE_2D);
 }
 
+/* For code that switches GL_TEXTURE_2D behind tex_apply's back */
+static void tex_invalidate(void)
+{
+    if (g_unit < MAX_UNITS)
+        g_tex_hw[g_unit] = -1;
+}
+
+/* UI clipping (list boxes, column boxes, memo text) uses 4 user clip planes, always axis
+ * aligned: planes 0/1 bound x, 2/3 bound y. vitaGL's clip-plane shader path drew nothing on
+ * the real Vita (map names in Single Player were missing; Vita3K was fine). Emulated here with
+ * the scissor test: hardware clipping, no shader variant, no per-fragment discard. */
+static int g_clip_on[4];
+static float g_clip_bound[4]; /* eye-space x (planes 0, 1) or y (planes 2, 3) */
+static int g_clip_lower[4];   /* 1: keep >= bound, 0: keep <= bound */
+
+static void clip_apply(void)
+{
+    float x1 = 0, x2 = (float)g_vw, y1 = 0, y2 = (float)g_vh;
+    int any = 0;
+    for (int i = 0; i < 4; i++) {
+        if (!g_clip_on[i])
+            continue;
+        any = 1;
+        float b = g_clip_bound[i];
+        if (i < 2) {
+            if (g_clip_lower[i]) { if (b > x1) x1 = b; } else { if (b < x2) x2 = b; }
+        } else {
+            if (g_clip_lower[i]) { if (b > y1) y1 = b; } else { if (b < y2) y2 = b; }
+        }
+    }
+    if (!any) {
+        glDisable(GL_SCISSOR_TEST);
+        return;
+    }
+    if (x2 < x1) x2 = x1;
+    if (y2 < y1) y2 = y1;
+    /* Virtual top-down -> window bottom-up pixels */
+    int sx1 = (int)(x1 * g_sx), sx2 = (int)(x2 * g_sx + 0.999f);
+    int sy1 = (int)((g_vh - y2) * g_sy), sy2 = (int)((g_vh - y1) * g_sy + 0.999f);
+    glScissor(sx1, sy1, sx2 - sx1, sy2 - sy1);
+    glEnable(GL_SCISSOR_TEST);
+}
+
+static void w_glClipPlane(GLenum plane, const GLdouble *eq)
+{
+    bflush("glClipPlane");
+    int i = plane - GL_CLIP_PLANE0;
+    if (i < 0 || i > 3)
+        return;
+    /* Plane a*x + b*y + d >= 0 in object space; the UI only translates/scales the modelview */
+    GLfloat m[16];
+    glGetFloatv(GL_MODELVIEW_MATRIX, m);
+    if (eq[0] != 0) {
+        float b = (float)(-eq[3] / eq[0]);
+        g_clip_bound[i] = m[0] * b + m[12];
+        g_clip_lower[i] = (eq[0] > 0) == (m[0] > 0);
+    } else if (eq[1] != 0) {
+        float b = (float)(-eq[3] / eq[1]);
+        g_clip_bound[i] = m[5] * b + m[13];
+        g_clip_lower[i] = (eq[1] > 0) == (m[5] > 0);
+    }
+    if (g_clip_on[i])
+        clip_apply();
+}
+
 static void w_glEnable(GLenum cap)
 {
+    if (cap == GL_TEXTURE_2D && g_unit < MAX_UNITS) {
+        /* Frequent and usually redundant: only a real change ends the batch */
+        g_tex_wanted[g_unit] = GL_TRUE;
+        if (tex_effective() != g_tex_hw[g_unit]) {
+            bflush("tex2d on");
+            tex_apply();
+        }
+        return;
+    }
+    bflush("glEnable");
+    if (cap >= GL_CLIP_PLANE0 && cap <= GL_CLIP_PLANE0 + 3) {
+        g_clip_on[cap - GL_CLIP_PLANE0] = 1;
+        clip_apply();
+    } else
     if (cap == GL_TEXTURE_2D && g_unit < MAX_UNITS) {
         g_tex_wanted[g_unit] = GL_TRUE;
         tex_apply();
@@ -141,6 +672,19 @@ static void w_glEnable(GLenum cap)
 
 static void w_glDisable(GLenum cap)
 {
+    if (cap == GL_TEXTURE_2D && g_unit < MAX_UNITS) {
+        g_tex_wanted[g_unit] = GL_FALSE;
+        if (tex_effective() != g_tex_hw[g_unit]) {
+            bflush("tex2d off");
+            tex_apply();
+        }
+        return;
+    }
+    bflush("glDisable");
+    if (cap >= GL_CLIP_PLANE0 && cap <= GL_CLIP_PLANE0 + 3) {
+        g_clip_on[cap - GL_CLIP_PLANE0] = 0;
+        clip_apply();
+    } else
     if (cap == GL_TEXTURE_2D && g_unit < MAX_UNITS) {
         g_tex_wanted[g_unit] = GL_FALSE;
         tex_apply();
@@ -168,6 +712,7 @@ static void filter_sync(GLuint tex)
 
 static void w_glTexParameteri(GLenum target, GLenum pname, GLint param)
 {
+    bflush("glTexParameteri");
     GLuint tex = g_unit < MAX_UNITS ? g_tex_bound[g_unit] : 0;
     if (target == GL_TEXTURE_2D && tex && tex < MAX_TEX &&
         (pname == GL_TEXTURE_MIN_FILTER || pname == GL_TEXTURE_MAG_FILTER)) {
@@ -184,6 +729,10 @@ static void w_glTexParameteri(GLenum target, GLenum pname, GLint param)
 
 static void w_glBindTexture(GLenum target, GLuint tex)
 {
+    if (target == GL_TEXTURE_2D && g_unit < MAX_UNITS && tex == g_tex_bound[g_unit] && tex &&
+        (tex >= MAX_TEX || g_filt_mode[tex] == g_scaled))
+        return; /* already bound: keep the batch going */
+    bflush("glBindTexture");
     glBindTexture(target, tex);
     if (target == GL_TEXTURE_2D && g_unit < MAX_UNITS) {
         g_tex_bound[g_unit] = tex;
@@ -194,6 +743,7 @@ static void w_glBindTexture(GLenum target, GLuint tex)
 
 static void w_glActiveTexture(GLenum unit)
 {
+    bflush("glActiveTexture");
     glActiveTexture(unit);
     g_unit = unit - GL_TEXTURE0;
 }
@@ -214,6 +764,7 @@ static void w_glTexImage2D(GLenum target, GLint level, GLint ifmt, GLsizei w, GL
                            GLenum fmt, GLenum type, const void *data)
 {
     int n = w * h;
+    bflush("glTexImage2D");
     g_tex_count++;
     g_tex_bytes += (unsigned)n * (ifmt == GL_RGB5_A1 ? 2 : ifmt == GL_ALPHA ? 1 : 4);
     if (data && fmt == GL_RGBA && type == GL_UNSIGNED_BYTE && ifmt == GL_RGB5_A1) {
@@ -256,6 +807,8 @@ static void *vr_gl_lookup(const char *name)
         return (void *)w_glViewport;
     if (!strcmp(name, "glScissor"))
         return (void *)w_glScissor;
+    if (!strcmp(name, "glClipPlane"))
+        return (void *)w_glClipPlane;
     if (!strcmp(name, "glTexImage2D"))
         return (void *)w_glTexImage2D;
     if (!strcmp(name, "glEnable"))
@@ -270,7 +823,46 @@ static void *vr_gl_lookup(const char *name)
         return (void *)w_glIsEnabled;
     if (!strcmp(name, "glTexParameteri"))
         return (void *)w_glTexParameteri;
+    static const struct { const char *n; void *f; } batch[] = {
+        {"glBegin", (void *)b_glBegin}, {"glEnd", (void *)b_glEnd},
+        {"glVertex2f", (void *)b_glVertex2f}, {"glVertex2d", (void *)b_glVertex2d},
+        {"glVertex2i", (void *)b_glVertex2i}, {"glVertex3f", (void *)b_glVertex3f},
+        {"glVertex3fv", (void *)b_glVertex3fv}, {"glVertex2fv", (void *)b_glVertex2fv},
+        {"glColor4f", (void *)b_glColor4f}, {"glColor3f", (void *)b_glColor3f},
+        {"glColor4ub", (void *)b_glColor4ub}, {"glColor3ub", (void *)b_glColor3ub},
+        {"glColor4ubv", (void *)b_glColor4ubv}, {"glColor4fv", (void *)b_glColor4fv},
+        {"glColor3fv", (void *)b_glColor3fv},
+        {"glTexCoord2f", (void *)b_glTexCoord2f}, {"glTexCoord2fv", (void *)b_glTexCoord2fv},
+        {"glTexCoord1f", (void *)b_glTexCoord1f},
+        {"glMultiTexCoord2f", (void *)b_glMultiTexCoord2f}, {"glMultiTexCoord2fARB", (void *)b_glMultiTexCoord2f},
+        {"glNormal3fv", (void *)b_glNormal3fv},
+        {"glMatrixMode", (void *)b_glMatrixMode}, {"glPushMatrix", (void *)b_glPushMatrix},
+        {"glPopMatrix", (void *)b_glPopMatrix}, {"glLoadIdentity", (void *)b_glLoadIdentity},
+        {"glTranslatef", (void *)b_glTranslatef}, {"glTranslated", (void *)b_glTranslated},
+        {"glScalef", (void *)b_glScalef}, {"glScaled", (void *)b_glScaled},
+        {"glRotatef", (void *)b_glRotatef}, {"glRotated", (void *)b_glRotated},
+        {"glMultMatrixf", (void *)b_glMultMatrixf}, {"glLoadMatrixf", (void *)b_glLoadMatrixf},
+        {"glBlendFunc", (void *)b_glBlendFunc}, {"glLineWidth", (void *)b_glLineWidth},
+        {"glPointSize", (void *)b_glPointSize}, {"glAlphaFunc", (void *)b_glAlphaFunc},
+        {"glPopAttrib", (void *)b_glPopAttrib},
+    };
+    for (unsigned i = 0; i < sizeof(batch) / sizeof(batch[0]); i++)
+        if (!strcmp(name, batch[i].n))
+            return batch[i].f;
     void *p = vglGetProcAddress(name);
+    if (p) {
+        /* Same function asked twice (e.g. glFoo and glFooARB): reuse its thunk */
+        for (int i = 0; i < g_thunks_used; i++)
+            if (vr_thunk_target[i] == p)
+                return vr_thunk_entry[i];
+        if (g_thunks_used < vr_thunk_count) {
+            vr_thunk_target[g_thunks_used] = p;
+            g_thunk_name[g_thunks_used] = name;
+            return vr_thunk_entry[g_thunks_used++];
+        }
+        sceClibPrintf("[gl] out of thunks at %s, batching disabled for it\n", name);
+        return p;
+    }
     if (!p) {
         /* dglOpenGL asks for every extension entry point; only log core-looking names */
         if (!strstr(name, "SUN") && !strstr(name, "ATI") && !strstr(name, "NV") && !strstr(name, "APPLE") &&
@@ -327,6 +919,8 @@ int vr_gl_init(int vw, int vh)
     /* Legacy pool: memory for immediate mode (glBegin/glEnd), which KaM uses everywhere */
     if (!vglInitExtended(8 * 1024 * 1024, SCREEN_W, SCREEN_H, 16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE))
         sceClibPrintf("[gl] vglInitExtended returned false, continuing\n");
+    mat_identity(&g_mv[0]);
+    g_mv_ident = 1;
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
@@ -346,6 +940,7 @@ void vr_gl_mem_report(void)
 /* Draws the stick-driven mouse cursor (an arrow) at virtual coordinates x, y, on top of the frame. */
 void vr_draw_cursor(float x, float y)
 {
+    vr_batch_flush();
     static const float arrow[] = {0, 0, 0, 18, 5, 14, 8, 21, 11, 20, 8, 13, 13, 13};
     float sx = x * g_sx, sy = y * g_sy;
     GLint vp[4];
@@ -385,12 +980,17 @@ void vr_draw_cursor(float x, float y)
         glEnable(GL_SCISSOR_TEST);
     if (depth)
         glEnable(GL_DEPTH_TEST);
+    tex_invalidate();
     tex_apply();
+    state_cache_reset();
+    g_matmode = GL_MODELVIEW;
+    glColor4f(g_cr, g_cg, g_cb, g_ca);
 }
 
 /* Draws a sprite from an engine texture (the game's gauntlet cursor) at virtual x, y, size w x h. */
 void vr_draw_sprite(unsigned tex, float u1, float v1, float u2, float v2, float x, float y, float w, float h)
 {
+    vr_batch_flush();
     float x1 = x * g_sx, y1 = y * g_sy, x2 = (x + w) * g_sx, y2 = (y + h) * g_sy;
     GLint vp[4];
     GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST), depth = glIsEnabled(GL_DEPTH_TEST);
@@ -426,11 +1026,16 @@ void vr_draw_sprite(unsigned tex, float u1, float v1, float u2, float v2, float 
     if (depth)
         glEnable(GL_DEPTH_TEST);
     glBindTexture(GL_TEXTURE_2D, g_tex_bound[g_unit]);
+    tex_invalidate();
     tex_apply();
+    state_cache_reset();
+    g_matmode = GL_MODELVIEW;
+    glColor4f(g_cr, g_cg, g_cb, g_ca);
 }
 
 void vr_gl_swap(void)
 {
+    vr_batch_flush();
     vglSwapBuffers(GL_FALSE);
 }
 
@@ -480,6 +1085,7 @@ void vr_input_poll(vr_input *in)
 /* Debug: saves the current back buffer as a 24-bit BMP. */
 void vr_gl_screenshot(const char *path)
 {
+    vr_batch_flush();
     static unsigned char px[SCREEN_W * SCREEN_H * 4];
     glReadPixels(0, 0, SCREEN_W, SCREEN_H, GL_RGBA, GL_UNSIGNED_BYTE, px);
     SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);

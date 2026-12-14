@@ -51,6 +51,9 @@ function vr_time_us: Int64; cdecl; external name 'vr_time_us';
 procedure vr_set_clocks(aCpu, aGpu: LongInt); cdecl; external name 'vr_set_clocks';
 procedure vr_sleep_us(aUs: LongInt); cdecl; external name 'vr_sleep_us';
 procedure vr_pin_main_thread; cdecl; external name 'vr_pin_main_thread';
+procedure vr_batch_report; cdecl; external name 'vr_batch_report';
+procedure vr_batch_stats(out aDraws, aSaved: LongWord); cdecl; external name 'vr_batch_stats';
+function vr_prof_take(aSlot: LongInt): Int64; cdecl; external name 'vr_prof_take';
 procedure vr_draw_sprite(aTex: Cardinal; u1, v1, u2, v2, x, y, w, h: Single); cdecl; external name 'vr_draw_sprite';
 
 const
@@ -614,6 +617,7 @@ var
   input: TVrInput;
   frames: Cardinal;
   t0, t1, t2, tStart, tEngine, tSwap, tSlowest: Int64;
+  draws, merged: LongWord;
 begin
   LogLine('[kam] all units initialized, revision ' + GAME_REVISION);
   vr_pin_main_thread;
@@ -673,8 +677,11 @@ begin
     if frames mod 120 = 0 then
     begin
       // Performance: fps; engine = input + game update + draw calls (CPU), swap = waiting for GPU / vsync
-      LogLine(Format('[kam] frame %d, %.1f fps, engine %.1f ms, swap %.1f ms, slowest %.1f ms, heap %d MB pascal, %d MB total%s',
-        [frames, 120 * 1000000 / (t2 - tStart), tEngine / 120000, tSwap / 120000, tSlowest / 1000,
+      vr_batch_stats(draws, merged);
+      LogLine(Format('[kam] frame %d, %.1f fps, engine %.1f ms (ticks %.1f, render %.1f), swap %.1f ms, slowest %.1f ms, ' +
+                     'draws %d/frame (%d merged), heap %d MB pascal, %d MB total%s',
+        [frames, 120 * 1000000 / (t2 - tStart), tEngine / 120000, vr_prof_take(0) / 120000, vr_prof_take(1) / 120000,
+         tSwap / 120000, tSlowest / 1000, draws div 120, merged div 120,
          vr_mem_used shr 20, vr_heap_used shr 20, IfThen(gInGame, ', in game', '')]));
       tStart := t2;
       tEngine := 0;
@@ -683,6 +690,8 @@ begin
     end;
     if frames mod 1200 = 0 then
       vr_gl_mem_report;
+    if frames mod 600 = 0 then
+      vr_batch_report;
   end;
   kam_shutdown;
   LogLine('[kam] quit');

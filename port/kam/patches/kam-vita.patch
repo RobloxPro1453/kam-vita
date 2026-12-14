@@ -13,6 +13,54 @@ index 903e719..9f968cc 100644
    if gGameSettings.AsyncGameResLoader and not gRes.Sprites.GameResLoadCompleted then
      gRes.LoadGameResources(gGameSettings.GFX.AlphaShadows, True);
    {$ENDIF}
+diff --git a/src/KM_MainAndroid.inc b/src/KM_MainAndroid.inc
+index 396d4cd..cab508c 100644
+--- a/src/KM_MainAndroid.inc
++++ b/src/KM_MainAndroid.inc
+@@ -318,6 +318,11 @@ end;
+ 
+ 
+ // Called by GLSurfaceView for every frame. Does all due game ticks, UI update and render
++{$IFDEF VITA}
++function vr_time_us: Int64; cdecl; external name 'vr_time_us';
++procedure vr_prof_add(aSlot: Integer; aUs: Int64); cdecl; external name 'vr_prof_add';
++{$ENDIF}
++
+ procedure TKMMain.Frame;
+ const
+   UI_UPDATE_INTERVAL = 100;
+@@ -325,11 +330,13 @@ const
+ var
+   ticksDone: Integer;
+   timeSinceTick, timeSinceUpdateUI, renderDelta: Cardinal;
++  {$IFDEF VITA}t0: Int64;{$ENDIF}
+ begin
+   if (gGameApp = nil) or not fStarted then Exit;
+ 
+   ticksDone := 0;
+   timeSinceTick := TimeSince(fTickSchedule);
++  {$IFDEF VITA}t0 := vr_time_us;{$ENDIF}
+   while (timeSinceTick >= fGameTickInterval) and (ticksDone < MAX_TICKS_PER_FRAME) do
+   begin
+     gGameApp.DoGameTick;
+@@ -338,6 +345,7 @@ begin
+     fTickSchedule := AddWithOverflow(fTickSchedule, fGameTickInterval);
+     timeSinceTick := TimeSince(fTickSchedule);
+   end;
++  {$IFDEF VITA}vr_prof_add(0, vr_time_us - t0);{$ENDIF}
+   // Too far behind - skip the backlog instead of fast-forwarding later
+   if timeSinceTick >= fGameTickInterval then
+     fTickSchedule := TimeGet;
+@@ -355,7 +363,9 @@ begin
+   UpdateFPS(renderDelta);
+ 
+   gGameApp.UpdateStateIdle(renderDelta);
++  {$IFDEF VITA}t0 := vr_time_us;{$ENDIF}
+   gGameApp.Render;
++  {$IFDEF VITA}vr_prof_add(1, vr_time_us - t0);{$ENDIF}
+ end;
+ 
+ 
 diff --git a/src/common/KM_CommonClasses.pas b/src/common/KM_CommonClasses.pas
 index 5d7b2aa..76718dc 100644
 --- a/src/common/KM_CommonClasses.pas

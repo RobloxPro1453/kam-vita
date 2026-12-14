@@ -189,3 +189,17 @@ Goal: every KaM unit compiles with `ppcrossarm`, and the linked ELF boots to the
   touch pad moves the cursor like a laptop touchpad (`REAR_GAIN`), Cross / Circle click.
 - Verified in Vita3K: Turkish boot, Town Tutorial renders as before, D-pad snaps to sidebar buttons.
   Not yet measured on the real Vita.
+
+## Round 5 (2026-12-14)
+- Real-Vita log of round 4: boot to menu 6 s (was 13-18 s), all game sprites ready at 17.7 s, locale texts
+  0.4 s, campaign scan 13 s, map start 2.7 s, no crash. Menu frame 22 ms at 444 MHz, game 18 ms at 333 MHz.
+- Map names missing in Single Player on the real Vita (fine in Vita3K): list text is clipped with 4 user
+  clip planes (`TKMRenderUI.ApplyClipX/Y`); vitaGL's clip-plane path drew nothing on hardware (and Vita3K
+  ignored the clip, so labels overflowed there). `vitamain.c` now turns the planes into a scissor rect.
+- Immediate-mode batcher (`vitamain.c`, `gl_thunks.S` from `gen_thunks.py`): glBegin/glEnd quads,
+  triangles, lines and points are recorded (eye space, shadow modelview) and drawn as one glEnd; every other
+  GL entry point goes through a thunk that flushes first. Redundant glBlendFunc / glLineWidth /
+  glAlphaFunc / GL_TEXTURE_2D toggles and same-texture binds are dropped. Vita3K: tutorial ~200 glEnd per
+  frame become ~165 draws, so draw calls are not the main cost.
+- Profiling in kam.log: `engine X ms (ticks T, render R)` and `draws N/frame`, `[gl] batch breaks: ...`
+  (what ends batches). Next: read these from the real Vita and attack the bigger of ticks / render.
