@@ -401,6 +401,19 @@ var
   score, best: Single;
 begin
   Result := nil;
+  // A list screen (maps, saves, campaigns) starts on its biggest list, like a console menu
+  best := 0;
+  for I := 0 to High(aList) do
+    if (aList[I] is TKMSearchableList) and (aList[I].Height > 150)
+    and (aList[I].Width * aList[I].Height > best) then
+    begin
+      best := aList[I].Width * aList[I].Height;
+      Result := aList[I];
+    end;
+  // (no automatic selection: map / save lists fill in the background and selecting a row before
+  // the scan is done trips an assertion in KM_Maps)
+  if Result <> nil then
+    Exit;
   best := MaxSingle;
   for I := 0 to High(aList) do
   begin
@@ -1620,6 +1633,9 @@ begin
     end;
     if frames mod 600 = 0 then
       vr_batch_report;
+    if gShots and (frames mod 60 = 0) and (MenuControls <> nil) and (MenuControls.CtrlOver <> nil) then
+      LogLine(Format('[dbg] over %s at %d,%d; focus %d,%d mode %d', [MenuControls.CtrlOver.ClassName,
+        MenuControls.CtrlOver.AbsLeft, MenuControls.CtrlOver.AbsTop, gFocusL, gFocusT, Ord(gMode)]));
   end;
   kam_shutdown;
   LogLine('[kam] quit');

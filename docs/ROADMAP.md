@@ -268,10 +268,17 @@ Full plan and the owner's feedback: [VITA_UX.md](VITA_UX.md).
       release L to pick, Circle cancels; the name of the pick is shown; no side panel needed.
 - [x] Single player page in the console layout (campaigns first, big buttons); Load's Back returns to the
       main menu (Load moved there).
-- [ ] Menu shell: L/R tabs, console layouts for options / campaign / map list pages
-- [ ] Engine mouse hover stays on the button under the start position in menus (darker button next to
-      the focus): check how `kam_mouse` moves update `CtrlOver`
-- [ ] Boot: sprite atlas cache, sliced texture uploads, late campaign scan
+- [x] Round 11: list screens (maps, saves) start with the focus on their biggest list. Automatic row
+      selection was tried and dropped: selecting before the background map scan ends trips
+      `aIndex = -1 fCount = 0 (KM_Maps.pas, line 1524)`.
+- [x] The "darker button" next to the focus is not a hover bug (logged `CtrlOver` = focus): the
+      `bsMenu` stone texture differs per position.
+- [x] Boot: interp.dat (0.38 s) is read on first use behind the map loading screen
+      (`TKMResource.GetInterpolation`, touched in `GameLoadingStep`), not before the menu.
+      Real-Vita boot breakdown (round 8 log): render init 0.33 s, GUI 0.6 s, GUIMain 1.05 s, tileset +
+      transitions 0.5 s, locale texts 0.53 s, fonts 0.77 s, tile colours 0.65 s.
+- [ ] Menu shell: L/R tabs, console layout for the options page
+- [ ] Boot: font / GUIMain texture cache (the remaining big items above)
 - [ ] In-game: build wheel (hold L), context panel, top resource strip, cursor magnetism on units
 - [ ] Boot: atlas cache, sliced texture uploads, late campaign scan
 - [ ] Polish: transitions, PC wording audit, suspend / resume, LiveArea

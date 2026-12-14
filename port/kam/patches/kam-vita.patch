@@ -1,5 +1,5 @@
 diff --git a/src/KM_GameApp.pas b/src/KM_GameApp.pas
-index 903e719..c7cdaf2 100644
+index 903e719..74bce34 100644
 --- a/src/KM_GameApp.pas
 +++ b/src/KM_GameApp.pas
 @@ -212,6 +212,11 @@ begin
@@ -25,7 +25,7 @@ index 903e719..c7cdaf2 100644
    if gGameSettings.AsyncGameResLoader and not gRes.Sprites.GameResLoadCompleted then
      gRes.LoadGameResources(gGameSettings.GFX.AlphaShadows, True);
    {$ENDIF}
-@@ -520,8 +527,13 @@ begin
+@@ -520,8 +527,17 @@ begin
  end;
  
  
@@ -35,7 +35,11 @@ index 903e719..c7cdaf2 100644
 +
  procedure TKMGameApp.GameLoadingStep(const aText: UnicodeString);
  begin
-+  {$IFDEF VITA}vr_clock_boost;{$ENDIF} // loading a map is CPU bound: full clocks
++  {$IFDEF VITA}
++  vr_clock_boost; // loading a map is CPU bound: full clocks
++  // interp.dat is no longer read before the menu: read it here, behind the loading screen
++  if gRes.Interpolation = nil then Exit;
++  {$ENDIF}
    fMainMenuInterface.AppendLoadingText(aText);
    Render;
  end;
@@ -1260,10 +1264,27 @@ index c12f560..a505da8 100644
  end;
  
 diff --git a/src/res/KM_Resource.pas b/src/res/KM_Resource.pas
-index 11a8f37..ac57264 100644
+index 11a8f37..5a53d0d 100644
 --- a/src/res/KM_Resource.pas
 +++ b/src/res/KM_Resource.pas
-@@ -213,8 +213,10 @@ begin
+@@ -38,6 +38,7 @@ type
+     fTileset: TKMResTileset;
+     fMapElements: TKMResMapElements;
+     fInterpolation: TKMResInterpolation;
++    function GetInterpolation: TKMResInterpolation;
+ 
+     procedure StepRefresh;
+     procedure StepCaption(const aCaption: UnicodeString);
+@@ -67,7 +68,7 @@ type
+     property Houses: TKMResHouses read fHouses;
+     property Units: TKMResUnits read fUnits;
+     property Wares: TKMResWares read fWares;
+-    property Interpolation: TKMResInterpolation read fInterpolation;
++    property Interpolation: TKMResInterpolation read GetInterpolation;
+ 
+     procedure UpdateStateIdle;
+ 
+@@ -213,8 +214,10 @@ begin
  
    gResTexts := TKMTextLibraryMulti.Create;
    gResTexts.LoadLocale(ExeDir + 'data' + PathDelim + 'text' + PathDelim + 'text.%s.libx', False);
@@ -1274,6 +1295,36 @@ index 11a8f37..ac57264 100644
  end;
  
  
+@@ -241,9 +244,7 @@ begin
+ end;
+ 
+ 
+-procedure TKMResource.LoadGameResources(aAlphaShadows: Boolean; aForceReload: Boolean = False);
+-var
+-  doForceReload: Boolean;
++function TKMResource.GetInterpolation: TKMResInterpolation;
+ begin
+   if fInterpolation = nil then
+   begin
+@@ -251,6 +252,18 @@ begin
+     fInterpolation := TKMResInterpolation.Create;
+     fInterpolation.LoadFromFile(ExeDir + 'data' + PathDelim + 'defines' + PathDelim + 'interp.dat');
+   end;
++  Result := fInterpolation;
++end;
++
++
++procedure TKMResource.LoadGameResources(aAlphaShadows: Boolean; aForceReload: Boolean = False);
++var
++  doForceReload: Boolean;
++begin
++  {$IFNDEF VITA}
++  GetInterpolation;
++  {$ENDIF}
++  // Vita: interp.dat (0.4 s) is read on first use, inside the map loading, not before the menu
+ 
+   gLog.AddTime('LoadGameResources ... AlphaShadows: ' + BoolToStr(aAlphaShadows, True) + '. Forced: ' + BoolToStr(aForceReload, True));
+   doForceReload := aForceReload or (aAlphaShadows <> fSprites.AlphaShadows);
 diff --git a/src/settings/KM_GameSettings.pas b/src/settings/KM_GameSettings.pas
 index 5ca31a8..09579b3 100644
 --- a/src/settings/KM_GameSettings.pas
