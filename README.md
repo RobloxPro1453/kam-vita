@@ -1,10 +1,11 @@
 <p align="center"><img src="docs/img/banner.jpg" alt="Knights and Merchants Remake (KaM Remake) running on the PlayStation Vita" width="640"></p>
 
-<h1 align="center">KaM Remake for PS Vita</h1>
+<h1 align="center">KaM Remake for PS Vita: Knights and Merchants on the PlayStation Vita</h1>
 
 <p align="center">
-  <b>Knights and Merchants Remake as a native PlayStation Vita homebrew game.</b><br>
-  Full single player, campaigns and tutorials. Touch screen, physical buttons, rear touch pad, music and sound.
+  <b>Knights and Merchants Remake as a native PlayStation Vita homebrew game (VPK).</b><br>
+  The classic medieval castle-building strategy game, rebuilt for a handheld: full single player,
+  campaigns and tutorials, a build wheel on L, an analog cursor, the rear touch pad, music and sound.
 </p>
 
 <p align="center">
@@ -16,14 +17,20 @@
 
 ---
 
-**KaM Remake** is the community remake of the classic castle-building strategy game
-*Knights and Merchants* (1998). This project ports it to the Vita: the Pascal engine is compiled to
-native ARM code with Free Pascal, drawn with vitaGL, and wrapped in controls made for the handheld.
+**KaM Remake** is the community remake of the classic real-time strategy and city-building game
+*Knights and Merchants: The Shattered Kingdom* (Joymania, 1998). Build a medieval economy (woodcutters,
+farms, mills, bakeries, mines, smithies), train an army and win the campaigns.
 
-| Main menu | Single player |
+This project ports it to the Vita as a real native game, not an emulator or a stream: the Pascal engine
+is compiled to ARM code with Free Pascal, drawn with vitaGL, and driven by controls designed for the
+PS Vita instead of a mouse and keyboard. It runs on a hacked PS Vita (1000 / 2000) and the PS TV.
+
+| Main menu | Build wheel (hold or tap L) |
 | :---: | :---: |
-| ![KaM Remake main menu on PS Vita](docs/img/menu.jpg) | ![KaM Remake single player map list on PS Vita](docs/img/single-player.jpg) |
-| **In game** | **Build menu** |
+| ![KaM Remake main menu on PS Vita](docs/img/menu.jpg) | ![KaM Remake build wheel on PS Vita: houses on a ring, road / field / vineyard on the D-pad](docs/img/build-wheel.jpg) |
+| **Placing a house** | **Single player** |
+| ![Placing a storehouse with the analog cursor, button hints at the bottom right](docs/img/placing.jpg) | ![KaM Remake single player map list on PS Vita](docs/img/single-player.jpg) |
+| **In game, side panel open** | **Side panel build page** |
 | ![KaM Remake gameplay on PS Vita](docs/img/in-game.jpg) | ![KaM Remake build menu on PS Vita](docs/img/build-menu.jpg) |
 
 <sub>Screenshots at the Vita's native 960×544.</sub>
@@ -34,8 +41,10 @@ native ARM code with Free Pascal, drawn with vitaGL, and wrapped in controls mad
   saves written on a background thread (no autosave hitch), game sprites loaded on the spare cores
   while the menu starts.
 - **Battery friendly**: CPU / GPU clocks follow the load, idle screens draw fewer frames.
-- **Made for the Vita**: boot screen with progress, Vita button names in the game's hints,
-  game cursor driven by the right stick or the rear touch pad, D-pad walks through menu buttons.
+- **Made for the Vita**: a build wheel on L (every house in a fixed place, tap L to keep it open),
+  full-screen map with a side panel on Start, an analog cursor on the right stick, the rear touch pad
+  as a second hand (drag the map, pinch to zoom), a button bar that always shows what the buttons do
+  right now, D-pad menus with a focus ring, **Continue** on the main menu.
 - **Full game**: single player maps, campaigns, tutorials, music and sound effects, every language of KaM Remake.
 - **Your data stays yours**: no game data is included or downloaded.
 
@@ -62,7 +71,7 @@ You need a hacked Vita or PS TV (HENkaku / h-encore / Ensō), VitaShell, and **y
 | <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Order: walk, attack (right click). Hold R and push the right stick to choose the facing. In build mode R places: hold R and steer for long roads |
 | <img src="docs/img/buttons/circle.svg" height="24" alt="Circle"> | Cancel: leave build mode, let go of the selected house or troop, close the open panel |
 | <img src="docs/img/buttons/square.svg" height="24" alt="Square"> | Build menu (side panel) |
-| <img src="docs/img/buttons/l.svg" height="24" alt="L"> (hold) | Build wheel. Right stick points at a house, D-pad picks road / field / vineyard / erase, R turns the page (basics, food, industry, military). Release L to take it |
+| <img src="docs/img/buttons/l.svg" height="24" alt="L"> | Build wheel. Right stick points at a house, D-pad picks road / field / vineyard / erase, R turns the page (basics, food, industry, military). Hold L and release to take it, or tap L: the wheel stays open, L / R turn the pages, Cross takes it |
 | <img src="docs/img/buttons/dpad.svg" height="24" alt="D-pad"> | Walk through the side panel buttons (<img src="docs/img/buttons/cross.svg" height="16" alt="Cross"> presses) |
 | <img src="docs/img/buttons/triangle.svg" height="24" alt="Triangle"> | Go to the last alert |
 | <img src="docs/img/buttons/start.svg" height="24" alt="Start"> | Tap: side panel on / off. Hold: game menu |
@@ -87,6 +96,24 @@ stays still and the cursor stays on the target; on release it returns there.
 | <img src="docs/img/buttons/l.svg" height="24" alt="L"> <img src="docs/img/buttons/r.svg" height="24" alt="R"> | Page through lists |
 | <img src="docs/img/buttons/rstick.svg" height="24" alt="Right stick"> | Free cursor |
 | <img src="docs/img/buttons/rear.svg" height="24" alt="Rear touch pad"> | Slide to scroll lists |
+
+## FAQ
+
+**Can I play Knights and Merchants on the PS Vita?** Yes: install this VPK on a hacked Vita or PS TV
+and add the game data from your own copy (see Install).
+
+**Is the game included?** No. The port contains no game data. KaM Remake is free, but it needs the data
+of the original *Knights and Merchants* (Steam / GOG "Knights and Merchants" or a CD).
+
+**Which consoles?** PS Vita 1000 (OLED), PS Vita 2000 (slim) and PS TV, on HENkaku / h-encore / Ensō.
+The PS TV has no touch screen or rear pad: zoom with L3 / R3 (press the sticks) on the controller.
+
+**Multiplayer, map editor?** Not yet: the port is single player (campaigns, single maps, tutorials, saves).
+
+**How long does the battery last?** The clocks follow the load and idle screens draw fewer frames;
+`fps=30` (the default) is the battery-friendly setting. See Settings.
+
+**Found a bug?** Open an [issue](../../issues/new/choose) and attach `ux0:data/kamremake/kam.log`.
 
 ## Settings
 

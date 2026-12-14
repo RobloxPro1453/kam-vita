@@ -17,7 +17,7 @@ uses
   KM_GameApp, KM_InterfaceGame, KM_Viewport, KM_ResKeys, KM_ResTypes,
   KM_System, KM_Resource, KM_ResSprites, KM_Controls, KM_Game, KM_InterfaceGamePlay,
   KM_ControlsList, KM_ControlsTrackBar, KM_Cursor, KM_RenderUI, KM_ResFonts, KM_ResSound, KM_Sound,
-  KM_GameSettings, KM_ResTexts, KM_HandsCollection, KM_ControlsBase, KM_GameParams, KM_ResWares, KM_ResHouses, LCLType;
+  KM_GameSettings, KM_ResTexts, KM_HandsCollection, KM_ControlsBase, KM_GameParams, KM_ResWares, KM_ResHouses, KM_UnitGroup, LCLType;
 
 const
   // Menus: virtual screen 720 px high (menus need at least 1024x720), same aspect as the 960x544 display.
@@ -71,7 +71,7 @@ procedure vr_draw_sprite(aTex: Cardinal; u1, v1, u2, v2, x, y, w, h: Single); cd
 
 const
   // SCE_CTRL_* bits (psp2common/ctrl.h)
-  BTN_SELECT = $0001; BTN_START = $0008;
+  BTN_SELECT = $0001; BTN_L3 = $0002; BTN_R3 = $0004; BTN_START = $0008;
   BTN_UP = $0010; BTN_RIGHT = $0020; BTN_DOWN = $0040; BTN_LEFT = $0080;
   BTN_LTRIGGER = $0100; BTN_RTRIGGER = $0200; BTN_L1 = $0400; BTN_R1 = $0800;
   BTN_TRIANGLE = $1000; BTN_CIRCLE = $2000; BTN_CROSS = $4000; BTN_SQUARE = $8000;
@@ -136,6 +136,7 @@ var
   gWheelFlick: Integer;     // left stick page flick latch
   gWheelAim: Single;        // right stick angle (0 = up, clockwise) while gWheelAiming
   gWheelAiming: Boolean;
+  gWheelLatched: Boolean;   // opened by a tap of L: stays open, Cross takes the pick
   gRBuild: Boolean;  // R went down in build mode: it is the left button (place, drag roads)
   gCurDown: array [MOUSE_LEFT..MOUSE_RIGHT] of LongWord; // Vita button holding each mouse button down
 
@@ -967,6 +968,34 @@ begin
   Result := aPage;
 end;
 
+// Closes the wheel and starts building what is picked (nothing picked: just closes)
+procedure TakeWheelPick(gp: TKMGamePlayInterface);
+var
+  house: TKMHouseType;
+begin
+  gWheel := False;
+  gWheelLatched := False;
+  if gWheelSel >= WHEEL_HOUSE then
+  begin
+    house := WHEEL_HOUSES[gWheelPage, gWheelSel - WHEEL_HOUSE];
+    if HouseUnlocked(house) then
+    begin
+      gp.VitaBuildPick(-1, Byte(house));
+      gSoundPlayer.Play(sfxnButtonClick);
+    end
+    else
+      gSoundPlayer.Play(sfxnError);
+  end
+  else
+  if gWheelSel >= 0 then
+  begin
+    gp.VitaBuildPick(gWheelSel, 0);
+    gSoundPlayer.Play(sfxnButtonClick);
+  end;
+  gMode := imStick;
+  SendMouse(TOUCH_MOVE, MOUSE_LEFT, gCursorX, gCursorY);
+end;
+
 function HandleWheel(const aIn: TVrInput; aDt: Single): Boolean;
 var
   gp: TKMGamePlayInterface;
@@ -994,36 +1023,36 @@ begin
     gWheelSel := -1;
     gWheelLastSel := -1;
     gWheelFlick := 0;
+    gWheelLatched := False;
     if not PageUnlocked(gWheelPage) then
       gWheelPage := StepPage(gWheelPage, 1, True);
   end;
   Result := True;
   gWheelT := gWheelT + aDt;
 
-  // Released: take the pick
-  if aIn.Buttons and (BTN_LTRIGGER or BTN_L1) = 0 then
+  if not gWheelLatched then
   begin
-    gWheel := False;
-    if gWheelSel >= WHEEL_HOUSE then
+    if aIn.Buttons and (BTN_LTRIGGER or BTN_L1) = 0 then
     begin
-      house := WHEEL_HOUSES[gWheelPage, gWheelSel - WHEEL_HOUSE];
-      if HouseUnlocked(house) then
-      begin
-        gp.VitaBuildPick(-1, Byte(house));
-        gSoundPlayer.Play(sfxnButtonClick);
-      end
+      // A quick tap with nothing picked: the wheel stays open (no need to keep L down);
+      // otherwise releasing L takes the pick
+      if (gWheelSel < 0) and (gWheelT < 0.35) then
+        gWheelLatched := True
       else
-        gSoundPlayer.Play(sfxnError);
-    end
-    else
-    if gWheelSel >= 0 then
-    begin
-      gp.VitaBuildPick(gWheelSel, 0);
-      gSoundPlayer.Play(sfxnButtonClick);
+      begin
+        TakeWheelPick(gp);
+        Exit;
+      end;
     end;
-    gMode := imStick;
-    SendMouse(TOUCH_MOVE, MOUSE_LEFT, gCursorX, gCursorY);
-    Exit;
+  end
+  else
+  begin
+    // Open by a tap: Cross takes the pick, L / R turn the page back / forward, Circle closes
+    if Pressed(aIn, BTN_CROSS) and (gWheelSel >= 0) then
+    begin
+      TakeWheelPick(gp);
+      Exit;
+    end;
   end;
 
   if Pressed(aIn, BTN_CIRCLE) then
@@ -1038,6 +1067,8 @@ begin
   page := gWheelPage;
   if Pressed(aIn, BTN_RTRIGGER or BTN_R1) then
     page := StepPage(page, 1, False);
+  if gWheelLatched and Pressed(aIn, BTN_LTRIGGER or BTN_L1) then
+    page := StepPage(page, -1, False);
   lx := (aIn.LX - 128) / 127;
   if Abs(lx) < 0.35 then
     gWheelFlick := 0
@@ -1116,6 +1147,9 @@ begin
   begin
     dx := Axis(aIn.LX);
     dy := Axis(aIn.LY);
+    // PS TV controller (no touch, no rear pad): L3 / R3 held = zoom out / in
+    if aIn.Buttons and BTN_L3 <> 0 then vp.Zoom := vp.Zoom * Power(0.5, aDt);
+    if aIn.Buttons and BTN_R3 <> 0 then vp.Zoom := vp.Zoom * Power(2.0, aDt);
     if (dx <> 0) or (dy <> 0) then
     begin
       // SCROLL_SPEED screen pixels per frame at 30 fps at full tilt, whatever the zoom
@@ -1604,7 +1638,10 @@ begin
   ty := Round(cy - r2) - 46;
   tw := 112;
   px := Round(cx) - WHEEL_PAGES * tw div 2;
-  TKMRenderUI.WriteShape(px - 6, ty - 4, WHEEL_PAGES * tw + 58, 36, Fade($E00A0E12, k), Fade(GOLD_DIM, k));
+  TKMRenderUI.WriteShape(px - 58, ty - 4, WHEEL_PAGES * tw + 110, 36, Fade($E00A0E12, k), Fade(GOLD_DIM, k));
+  // L turns back while the wheel stays open by itself (held L is busy holding it)
+  if gWheelLatched then
+    DrawGlyph('L', px - 30, ty + 14);
   for I := 0 to WHEEL_PAGES - 1 do
   begin
     s := PageName(I);
@@ -1622,17 +1659,28 @@ begin
   end;
   DrawGlyph('R', px + WHEEL_PAGES * tw + 24, ty + 14);
 
-  // How to finish
+  // How to finish (held L: release takes it; opened by a tap: Cross takes it)
   y := cy + r2 + 26;
-  s := Tr('Release: take it', 'B'#$131'rak: se'#$E7);
+  if gWheelLatched then
+    s := Tr('Take it', 'Se'#$E7)
+  else
+    s := Tr('Release: take it  (tap L: stays open)', 'B'#$131'rak: se'#$E7'  (L'#$27'ye dokun: a'#$E7#$131'k kal'#$131'r)');
   name := Tr('Cancel', #$130'ptal');
   tw := 30 + gRes.Fonts[fntGrey].GetTextSize(s).X + 24 + 30 + gRes.Fonts[fntGrey].GetTextSize(name).X;
   px := Round(cx) - tw div 2;
-  DrawGlyph('L', px + 14, Round(y));
+  if gWheelLatched then
+    DrawGlyph('x', px + 14, Round(y))
+  else
+    DrawGlyph('L', px + 14, Round(y));
   TKMRenderUI.WriteText(px + 30, Round(y) - 8, 400, s, fntGrey, taLeft, $FFFFFFFF);
   Inc(px, 30 + gRes.Fonts[fntGrey].GetTextSize(s).X + 24);
   DrawGlyph('o', px + 11, Round(y));
   TKMRenderUI.WriteText(px + 28, Round(y) - 8, 200, name, fntGrey, taLeft, $FFFFFFFF);
+end;
+
+function PickText(aCond: Boolean; const aTrue, aFalse: UnicodeString): UnicodeString;
+begin
+  if aCond then Result := aTrue else Result := aFalse;
 end;
 
 // Button bar at the bottom right: the live actions of this screen, with PlayStation glyphs
@@ -1662,27 +1710,48 @@ begin
   end
   else
   begin
+    // In game the bar never leaves: it shows what the buttons do right now (a quiet instructor)
+    if (gGame <> nil) and gGame.IsPaused then
+      Add('E', Tr('Resume', 'Devam'))
+    else
     if gMode = imFocus then
     begin
       Add('x', Tr('Press', 'Bas'));
       Add('o', Tr('Close', 'Kapat'));
+      Add('S', Tr('Hide panel', 'Paneli gizle'));
     end
     else
     if (gCursor <> nil) and (gCursor.Mode <> cmNone) then
     begin
       // Build mode: what R and Circle do now
-      Add('R', Tr('Place', 'Koy'));
+      Add('R', Tr('Place (hold: drag)', 'Koy (bas'#$131'l'#$131': s'#$FC'r'#$FC'kle)'));
       Add('o', Tr('Done', 'Bitir'));
+      Add('L', Tr('Build', #$130'n'#$15F'a'));
+    end
+    else
+    if gOrdering then
+      Add('R', Tr('Release: go here', 'B'#$131'rak: buraya git'))
+    else
+    if (gMySpectator <> nil) and (gMySpectator.Selected is TKMUnitGroup) then
+    begin
+      Add('R', Tr('Move / attack', 'Git / sald'#$131'r'));
+      Add('o', Tr('Let go', 'B'#$131'rak'));
+      Add('S', Tr('Orders', 'Emirler'));
+      Add('L', Tr('Build', #$130'n'#$15F'a'));
+    end
+    else
+    if (gMySpectator <> nil) and (gMySpectator.Selected <> nil) then
+    begin
+      Add('S', PickText(gSidebarPinned, Tr('Hide panel', 'Paneli gizle'), Tr('Details', 'Ayr'#$131'nt'#$131)));
+      Add('o', Tr('Let go', 'B'#$131'rak'));
       Add('L', Tr('Build', #$130'n'#$15F'a'));
     end
     else
     begin
       Add('x', Tr('Select', 'Se'#$E7));
-      Add('R', Tr('Order', 'Emir'));
-      Add('o', Tr('Cancel', #$130'ptal'));
       Add('L', Tr('Build', #$130'n'#$15F'a'));
       Add('t', Tr('Alert', 'Uyar'#$131));
-      Add('S', Tr('Panel', 'Panel'));
+      Add('S', PickText(gSidebarPinned, Tr('Hide panel', 'Paneli gizle'), Tr('Panel', 'Panel')));
     end;
   end;
   // Measure, then draw right-aligned
@@ -1931,11 +2000,8 @@ begin
     // Overlays: focus ring, button bar, stick cursor (only the one of the style in use)
     if (gMode = imFocus) and (gFocus <> nil) then
       DrawFocusRing(dt);
-    // In game the bar shows for a while after a map starts, in focus mode and in build mode
-    // (there R places and Circle ends it, not what they do elsewhere)
-    if not gWheel and ((not gInGame and (Length(NavTargets) > 0))
-    or (gInGame and ((gMode = imFocus) or (vr_time_us < gHintUntil)
-                     or ((gCursor <> nil) and (gCursor.Mode <> cmNone))))) then
+    // The bar always shows in game (it follows the context); in menus when there is something to focus
+    if not gWheel and (gInGame or (Length(NavTargets) > 0)) then
       DrawButtonBar(gInGame);
     if gWheel then
       DrawWheel

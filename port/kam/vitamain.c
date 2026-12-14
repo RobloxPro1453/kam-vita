@@ -953,14 +953,14 @@ void vr_sleep_input_us(int us)
     int f0 = 0, b0 = 0;
     if (us <= 0)
         return;
-    sceCtrlPeekBufferPositive(0, &c0, 1);
+    sceCtrlPeekBufferPositiveExt2(0, &c0, 1);
     if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) > 0) f0 = t.reportNum;
     if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &t, 1) > 0) b0 = t.reportNum;
     while (us > 0) {
         int slice = us < 4000 ? us : 4000;
         sceKernelDelayThread(slice);
         us -= slice;
-        if (sceCtrlPeekBufferPositive(0, &c, 1) > 0) {
+        if (sceCtrlPeekBufferPositiveExt2(0, &c, 1) > 0) {
             if (c.buttons != c0.buttons || abs((int)c.lx - c0.lx) > 40 || abs((int)c.ly - c0.ly) > 40
                 || abs((int)c.rx - c0.rx) > 40 || abs((int)c.ry - c0.ry) > 40)
                 return;
@@ -1267,7 +1267,8 @@ void vr_input_poll(vr_input *in)
             in->by1 = t.report[1].y * (float)g_vh / TOUCH_H;
         }
     }
-    if (sceCtrlPeekBufferPositive(0, &c, 1) > 0) {
+    /* Ext2: also the PS TV controller's L3 / R3 (zoom there: no touch screen, no rear pad) */
+    if (sceCtrlPeekBufferPositiveExt2(0, &c, 1) > 0) {
         in->buttons = c.buttons;
         in->lx = c.lx;
         in->ly = c.ly;

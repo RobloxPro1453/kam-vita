@@ -303,6 +303,11 @@ Full plan and the owner's feedback: [VITA_UX.md](VITA_UX.md).
     panel); a new gameplay interface (load / restart) re-applies the slide; a Start press seen while
     the wheel was open no longer toggles on its release.
   - Button bar in build mode: R Place, Circle Done, L Build.
+- [x] Round 14 (owner): the button bar never hides in game and follows the context (nothing selected,
+      troop, house, build mode, order held, panel focus, paused). Tap L = the wheel stays open
+      (holding L for long tired the hand): then L / R turn the pages, Cross takes, Circle closes; hold
+      and release still works. PS TV: L3 / R3 zoom (Ext2 controller read; no touch there).
+      GitHub: keyword-rich README (title, intro, FAQ), new screenshots, issue template, first release tag.
 - [ ] Menu shell: L/R tabs, console layout for the options page
 - [ ] Boot: font / GUIMain texture cache (the remaining big items above)
 - [ ] In-game: context panel, top resource strip, cursor magnetism on units
